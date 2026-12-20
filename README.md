@@ -46,7 +46,7 @@ Use **Uninstall Tray Player** in the Start Menu. It removes the app, its shortcu
 its Start-with-Windows entry, and its local signing certificate. Your music files,
 playlists and settings are left alone.
 
-(Optional ffmpeg: drop `ffmpeg.exe` / `ffprobe.exe` next to the installed app if you
+(Optional ffmpeg: drop `ffmpeg.exe` / `ffprobe.exe` next to the installed app or have it on path if you
 want MP3 conversion and embedded cover art for downloads — otherwise streaming still
 works without them.)
 
