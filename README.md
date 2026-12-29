@@ -5,16 +5,14 @@
 <p><b>A lightweight Windows system-tray music player — search, play, and download music without a taskbar window.</b></p>
 
 <p>
-  <a href="https://github.com/Gl1tchedDude/TrayTune/releases/latest">
-    <img src="https://img.shields.io/github/v/release/Gl1tchedDude/TrayTune?style=for-the-badge&color=1ed760&labelColor=181818" alt="Latest Release" />
-  </a>
-  <a href="https://github.com/Gl1tchedDude/TrayTune/releases">
-    <img src="https://img.shields.io/github/downloads/Gl1tchedDude/TrayTune/total?style=for-the-badge&color=1ed760&labelColor=181818" alt="Downloads" />
-  </a>
-  <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-0078d4?style=for-the-badge&labelColor=181818" alt="Platform" />
-  <a href="LICENSE">
-    <img src="https://img.shields.io/badge/license-MIT-1ed760?style=for-the-badge&labelColor=181818" alt="License" />
-  </a>
+  <a href="https://github.com/Gl1tchedDude/TrayTune/releases/latest"><img src="https://img.shields.io/github/v/release/Gl1tchedDude/TrayTune?style=flat&color=1ed760&labelColor=181818" alt="Latest Release" /></a>
+  <a href="https://github.com/Gl1tchedDude/TrayTune/releases"><img src="https://img.shields.io/github/downloads/Gl1tchedDude/TrayTune/total?style=flat&color=1ed760&labelColor=181818" alt="Downloads" /></a>
+  <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-0078d4?style=flat&labelColor=181818" alt="Platform" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-1ed760?style=flat&labelColor=181818" alt="License" /></a>
+</p>
+
+<p>
+  <a href="https://github.com/Gl1tchedDude/TrayTune/releases/latest"><img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_Download_Latest_Installer_(v1.1)-1ed760?style=flat&labelColor=1ed760" alt="Download Latest Installer" /></a>
 </p>
 
 <p>
