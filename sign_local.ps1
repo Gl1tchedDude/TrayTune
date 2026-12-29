@@ -1,3 +1,4 @@
+# TrayTune version 1.1
 <#
   Signs a file with a certificate that only YOUR Windows account trusts, so the app carries a named
   publisher and Windows does not treat it as an unknown program on this PC.

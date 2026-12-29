@@ -1,8 +1,8 @@
 """
-Build-time helper (build.bat runs it; you never need to).
+TrayTune version 1.1 - build-time helper (build.bat runs it; you never need to).
 
 Writes two files into ./assets:
-  TrayTune.ico     the same orange play-button icon the tray shows, at every size Windows asks for
+  TrayTune.ico     the same green play-button icon the tray shows, at every size Windows asks for
   version_info.txt   the "Details" tab of the exe: name, description, version, publisher.
                      This is what Task Manager, Settings > Startup apps and Explorer display,
                      so the app shows up as "Tray Tune" instead of an anonymous program.
@@ -16,7 +16,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PySide6.QtCore import Qt, QBuffer, QByteArray, QIODevice, QPointF
 from PySide6.QtGui import QColor, QGuiApplication, QImage, QPainter, QPolygonF
 
-ACCENT, DARK = "#d97757", "#1a1a1a"            # same colours as the tray icon in traytune.py
+ACCENT, DARK = "#1ed760", "#000000"            # same colours as the tray icon in traytune.py
 SIZES = (16, 24, 32, 48, 64, 128, 256)
 
 
@@ -100,7 +100,7 @@ def write_version(path, publisher, version, name="Tray Tune"):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--publisher", default="Tray Tune")
-    ap.add_argument("--version", default="1.0.0")
+    ap.add_argument("--version", default="1.1.0")
     ap.add_argument("--out", default="assets")
     args = ap.parse_args()
     QGuiApplication([])                                   # Qt needs one object alive to paint

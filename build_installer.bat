@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions
 cd /d "%~dp0"
-title Build TrayTune Installer.exe
+title Build TrayTune version 1.1 Installer.exe
 
 rem ===================================================================================
 rem This does NOT build TrayTune by itself. It packages a separate, small Installer.exe
@@ -31,7 +31,8 @@ if not exist "LICENSE" (
     goto :fail
 )
 
-if exist "dist\TrayTune\TrayTune.exe" if exist "assets\TrayTune.ico" goto :have_build
+rem only reuse an existing build if it really is version 1.1
+if exist "dist\TrayTune\TrayTune.exe" if exist "assets\TrayTune.ico" findstr /b /c:"1.1.0" "dist\version.txt" >nul 2>nul && goto :have_build
 
 echo TrayTune has not been built yet - running build.bat first...
 echo.
@@ -95,7 +96,7 @@ if errorlevel 1 (
 del "dist\Installer.exe.unsigned" >nul 2>nul
 
 echo.
-echo Done: dist\Installer.exe
+echo Done: TrayTune version 1.1 - dist\Installer.exe
 echo That is the one file to attach to the GitHub release.
 pause
 exit /b 0

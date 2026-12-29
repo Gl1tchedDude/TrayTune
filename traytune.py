@@ -1,5 +1,7 @@
 """
-TrayTune v3  -  PySide6 + yt-dlp
+TrayTune version 1.1
+
+TrayTune  -  PySide6 + yt-dlp
 
 pip install -r requirements.txt
 Optional: ffmpeg.exe + ffprobe.exe on PATH or next to this file / the built exe
@@ -34,18 +36,19 @@ import asyncio
 from collections import deque
 from pathlib import Path
 
-from PySide6.QtCore import (Qt, QThread, Signal, QUrl, QPoint, QPointF, QRectF, QSize, QObject,
+from PySide6.QtCore import (QRect, Qt, QThread, Signal, QUrl, QPoint, QPointF, QRectF, QSize, QObject,
                             QTimer, QEvent, QLockFile, QDir, QPropertyAnimation, QBuffer, QByteArray, QIODevice,
+                            QVariantAnimation, QEasingCurve,
                             QAbstractNativeEventFilter)
-from PySide6.QtGui import (QIcon, QPixmap, QPainter, QColor, QPolygonF, QPen, QPainterPath,
-                           QDesktopServices, QLinearGradient, QFontMetrics, QRegion)
+from PySide6.QtGui import (QRadialGradient, QConicalGradient, QIcon, QPixmap, QPainter, QColor, QPolygonF, QPen, QPainterPath,
+                           QDesktopServices, QLinearGradient, QFontMetrics, QRegion, QFont)
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput, QAudioFormat, QMediaDevices
 try:
     from PySide6.QtMultimedia import QAudioBufferOutput   # Qt 6.8+, gives the visualizer real audio data
     HAS_ABO = True
 except Exception:
     HAS_ABO = False
-from PySide6.QtWidgets import (
+from PySide6.QtWidgets import (QStyledItemDelegate, QFrame, QScrollArea, QAbstractItemView, 
     QApplication, QSystemTrayIcon, QMenu, QWidget, QVBoxLayout, QHBoxLayout, QStackedWidget,
     QLabel, QPushButton, QSlider, QListWidget, QListWidgetItem, QLineEdit, QStyle,
     QFileDialog, QProgressBar, QMessageBox, QDialog, QColorDialog, QComboBox, QGridLayout,
@@ -203,6 +206,8 @@ DESIGNS = {
     "Vinyl":      dict(size=(340, 238), stage=None, list=False, viz=False, vinyl=True),
     "Poster":     dict(size=(340, 328), stage="poster", stage_h=170, list=False, viz=False),
     "Terminal":   dict(size=(360, 235), stage=None, list=False, viz=False, tabs=True, term=True),
+    # a hover tab at the top of the screen (DockBar); the size is for the panel it opens
+    "Dock":       dict(size=(340, 222), stage=None, list=False, viz=False, dock=True),
 }
 DEFAULT_DESIGN = "Terminal"
 VIZ_STYLES = ("Bars", "Mirror", "Wave")
@@ -230,7 +235,7 @@ DEFAULT_KEYS = {"play": "P", "next": "N", "prev": "B", "vol_up": "=", "vol_down"
 def build_qss():
     return f"""
 * {{ font-family: 'Segoe UI', sans-serif; font-size: 11px; color: {TEXT}; }}
-QWidget#window {{ background: {BG}; border: 1px solid {BORDER}; border-radius: 10px; }}
+QWidget#window {{ background: {BG}; border: 1px solid {BORDER}; border-radius: 7px; }}
 QStackedWidget, QWidget#page {{ background: transparent; }}
 QLabel {{ background: transparent; }}
 QLabel#title {{ font-size: 14px; font-weight: 700; }}
@@ -277,7 +282,7 @@ QWidget#window[term="true"] QPushButton:hover {{ border: 1px solid {ACCENT}; }}
 QWidget#window[term="true"] QPushButton:checked {{ border: 1px solid {ACCENT}; }}
 QWidget#window[term="true"] QPushButton#play {{ background: {ACCENT}; border: none; border-radius: 0; }}
 QWidget#window[term="true"] QPushButton#play:hover {{ background: {ACCENT_HI}; }}
-QWidget#window[term="true"] QPushButton#accent {{ background: {ACCENT}; border: none; }}
+QWidget#window[term="true"] QWidget#window[term="true"] QWidget#window[term="true"] QPushButton#accent {{ background: {ACCENT}; border: none; }}
 QWidget#window[term="true"] QLabel#eyebrow {{ color: {ACCENT}; font-size: 13px; }}
 QWidget#window[term="true"] QLabel#muted {{ color: {MUTED}; }}
 QWidget#window[term="true"] QLabel#title {{ color: {TEXT}; }}
@@ -341,10 +346,14 @@ QToolTip {{ background: {PANEL}; color: {TEXT}; border: 1px solid {BORDER}; padd
 """
 
 # ----------------------------------------------------------------- paths ----
+APP_VERSION = "1.1.0"
 LIB_DIR = Path.home() / "Music" / "TrayTune"
 STATE_FILE = Path.home() / ".traytune.json"
 AUDIO_EXT = {".mp3", ".m4a", ".webm", ".opus", ".ogg", ".wav", ".flac", ".aac"}
 LIB_DIR.mkdir(parents=True, exist_ok=True)
+
+
+
 
 
 def find_ffmpeg():
@@ -368,9 +377,18 @@ def screen_geo():
     return (scr or QApplication.primaryScreen()).availableGeometry()
 
 
+WINDOW_POSITIONS = ["Bottom right", "Bottom left", "Top right", "Top left"]
+DEFAULT_WINDOW_POSITION = "Bottom right"
+_window_position = DEFAULT_WINDOW_POSITION   # set from Engine on load; read here to stay a plain function
+
+
 def corner_pos(w, h):
     g = screen_geo()
-    return QPoint(g.right() - w - MARGIN + 1, g.bottom() - h - MARGIN + 1)
+    x = g.left() if "left" in _window_position else g.right() - w + 1
+    y = g.top() if "Top" in _window_position else g.bottom() - h + 1
+    dx = MARGIN if "left" in _window_position else -MARGIN
+    dy = MARGIN if "Top" in _window_position else -MARGIN
+    return QPoint(x + dx, y + dy)
 
 
 def elide(s, n=32):
@@ -469,6 +487,17 @@ def icon(name, color=None):
             p.setPen(stroke); p.setBrush(Qt.NoBrush)
             p.drawArc(QRectF(26, 20, 22, 24), -50 * 16, 100 * 16)
             p.drawArc(QRectF(24, 10, 34, 44), -50 * 16, 100 * 16)
+        elif name == "chart":                # Listening metrics
+            p.setPen(Qt.NoPen); p.setBrush(c)
+            p.drawRoundedRect(QRectF(12, 34, 10, 20), 2, 2)
+            p.drawRoundedRect(QRectF(27, 20, 10, 34), 2, 2)
+            p.drawRoundedRect(QRectF(42, 10, 10, 44), 2, 2)
+        elif name == "pin":                  # Window position
+            p.setPen(Qt.NoPen); p.setBrush(c)
+            p.drawEllipse(QRectF(16, 8, 32, 32))
+            p.drawPolygon(P((24, 34), (40, 34), (32, 58)))
+            p.setBrush(QColor(DARK))
+            p.drawEllipse(QRectF(25, 17, 14, 14))
     p.end()
     return QIcon(pm)
 
@@ -1218,15 +1247,14 @@ class Viz(QObject):
                 else:
                     break
             if got is not None:
-                self.target = got
-            elif not self.frames:
-                self.target = [v * 0.9 for v in self.target]
-        elif playing:
+                self.target, self._last_real = got, time.monotonic()
+        stale = playing and (not self.real or time.monotonic() - getattr(self, "_last_real", 0.0) > 0.4)
+        if stale:                      # no usable audio data (or its timestamps drifted): keep moving
             self._t += 0.033
             self.target = [min(1.0, max(0.0, (0.75 - 0.5 * i / BANDS)
                                         * (0.45 + 0.55 * abs(math.sin(self._t * (1.7 + 0.23 * i) + i * 1.3)))
                                         * (0.7 + 0.3 * random.random()))) for i in range(BANDS)]
-        else:
+        elif not playing:
             self.target = [0.0] * BANDS
         for i in range(BANDS):
             c, t = self.levels[i], self.target[i]
@@ -1753,13 +1781,24 @@ class Engine(QObject):
         self.shuffle, self.repeat = False, "off"          # repeat: off | all (playlist) | one (track)
         self.theme, self.design, self.viz_style = DEFAULT_THEME, DEFAULT_DESIGN, VIZ_STYLES[0]
         self.custom, self.keys = {}, dict(DEFAULT_KEYS)
+        # Beta: play counts/last-played per track
+        # (path string -> int / epoch seconds) for the metrics window and the stale-cache cleanup,
+        # and total listening time in seconds.
+        self.play_counts, self.last_played, self.listen_seconds = {}, {}, 0.0
+        self.window_position = DEFAULT_WINDOW_POSITION
         self._vol_timer = QTimer(self)
         self._vol_timer.setSingleShot(True)
         self._vol_timer.setInterval(400)
         self._vol_timer.timeout.connect(self.save)
+        self._listen_timer = QTimer(self)
+        self._listen_timer.setInterval(1000)
+        self._listen_timer.timeout.connect(self._tick_listen_time)
+        self._listen_timer.start()
         self._load()
         self.router.start()                     # freeze guard + apply a pinned output device
         QTimer.singleShot(300, self._restore_playback)   # resume last track/position on launch
+        QTimer.singleShot(5000, self.cleanup_stale_cache)  # once shortly after launch, not at the
+                                                            # exact instant everything else is loading
 
     def _load(self):
         try:
@@ -1773,6 +1812,16 @@ class Engine(QObject):
             self._restore_idx = d.get("idx", -1)
             self._restore_pos = d.get("position", 0)
             self._restore_playing = d.get("was_playing", False)
+            self.play_counts = d.get("play_counts", {})
+            self.last_played = d.get("last_played", {})
+            for ps in d.get("playlists", {}).values():   # songs from the removed playlists get a
+                for p in ps:                             # fresh 30 days before auto-cleanup
+                    self.last_played[p] = time.time()
+            self.listen_seconds = d.get("listen_seconds", 0.0)
+            wp = d.get("window_position", DEFAULT_WINDOW_POSITION)
+            self.window_position = wp if wp in WINDOW_POSITIONS else DEFAULT_WINDOW_POSITION
+            global _window_position
+            _window_position = self.window_position
             self.audio.setVolume(d.get("volume", 0.6))
             self.shuffle = d.get("shuffle", False)
             rp = d.get("repeat", "off")
@@ -1794,6 +1843,9 @@ class Engine(QObject):
                 "out_pref": self.out_pref, "on_disconnect": self.on_disconnect, "out_mode": self.out_mode,
                 "idx": self.idx, "position": self.player.position() if self.current else 0,
                 "was_playing": self.playing,
+                "play_counts": self.play_counts,
+                "last_played": self.last_played, "listen_seconds": self.listen_seconds,
+                "window_position": self.window_position,
             }), encoding="utf-8")
         except Exception:
             pass
@@ -1853,7 +1905,53 @@ class Engine(QObject):
         self.idx = i
         self.player.setSource(QUrl.fromLocalFile(str(self.queue[i])))
         self.player.play()
+        self._mark_played(self.queue[i])
         self.state_changed.emit()
+
+    def _mark_played(self, path):
+        key = str(path)
+        self.play_counts[key] = self.play_counts.get(key, 0) + 1
+        self.last_played[key] = time.time()
+        self.save()
+
+    def _tick_listen_time(self):
+        if self.playing:
+            self.listen_seconds += 1
+
+    def set_window_position(self, pos):
+        global _window_position
+        if pos not in WINDOW_POSITIONS:
+            return
+        self.window_position = _window_position = pos
+        self.save()
+
+    def cleanup_stale_cache(self):
+        """Downloaded songs that haven't been played in 30+ days get removed automatically, unless
+        they're sitting in the current queue."""
+        cutoff = time.time() - 30 * 86400
+        keep = {str(p) for p in self.queue}
+        removed = []
+        for f in LIB_DIR.iterdir():
+            if not f.is_file() or f.suffix.lower() not in AUDIO_EXT:
+                continue
+            key = str(f)
+            if key in keep:
+                continue
+            last = self.last_played.get(key)
+            stale_since = last if last is not None else f.stat().st_mtime
+            if stale_since < cutoff:
+                try:
+                    f.unlink()
+                    removed.append(key)
+                except OSError:
+                    pass
+        if removed:
+            for key in removed:
+                self.play_counts.pop(key, None)
+                self.last_played.pop(key, None)
+            self.notice.emit(f"Removed {len(removed)} unplayed download"
+                              f"{'s' if len(removed) != 1 else ''} older than 30 days")
+            self.save()
 
     def _restore_playback(self):
         """Load back whatever track/position/playing-state was active when the app last closed,
@@ -2531,6 +2629,8 @@ class SearchPage(QWidget):
         self.bar = QProgressBar(); self.bar.setRange(0, 100); self.bar.hide()
         lay.addWidget(self.bar)
 
+        # Where a download/add actually lands - was silently always "Queue, and play it right now"
+        # before, with no way to tell or change that. Now it's a visible, always-current choice.
         self.b2 = QPushButton(); self.b2.setObjectName("accent")
         self.b2.setIcon(icon("download", DARK)); self.b2.setIconSize(QSize(16, 16))
         self.b2.setToolTip("Download & play selected (or double-click)")
@@ -2582,6 +2682,10 @@ class SearchPage(QWidget):
                 d = r["duration"]
                 dur = f"{int(d) // 60}:{int(d) % 60:02d}" if d else "--:--"
                 self.list.addItem(QListWidgetItem(ph, f"{elide(r['title'], 40)}\n{elide(r['channel'], 24)} · {dur}"))
+        if items and self.win.docked():
+            self.list.setCurrentRow(0)
+            self.status.setText(f"{len(items)} results from {'YouTube Music' if USE_YT_MUSIC else 'YouTube'}")
+            return
         tail = "tap a result to download" if self._term else "double-click to download"
         self.status.setText(f"{len(items)} results ({'YT Music' if USE_YT_MUSIC else 'YouTube'}) - {tail}" if items else "No results")
 
@@ -2617,11 +2721,16 @@ class SearchPage(QWidget):
 
     def _update_dl_ui(self):
         if not self.dl:
-            self.bar.hide()
+            if self.win.docked():
+                self.bar.setValue(0)
+            else:
+                self.bar.hide()
             return
         self.bar.show()
         self.bar.setValue(int(sum(self.dl.values()) / len(self.dl)))
-        self.status.setText(f"Downloading {len(self.dl)}…")
+        pct = int(sum(self.dl.values()) / len(self.dl))
+        many = f" ({len(self.dl)} songs)" if len(self.dl) > 1 else ""
+        self.status.setText(f"Downloading… {pct}%{many}")
 
     def _dl_done(self, w, paths):
         self.dl.pop(w, None)
@@ -2652,8 +2761,7 @@ class SearchPage(QWidget):
 
 
 class QueuePage(QWidget):
-    """A standalone queue tab (used by designs with tabs=True) - same data as PlayerPage's inline list,
-    shown full-size instead of squeezed under the transport controls."""
+    """A standalone queue tab - same data as PlayerPage's inline list, shown full-size."""
 
     def __init__(self, eng, win):
         super().__init__()
@@ -2740,7 +2848,9 @@ class QueuePage(QWidget):
         ph = QIcon(placeholder())
         for i, p in enumerate(e.queue):
             mark = "\u25b6 " if i == e.idx else (f"{i + 1:02d} " if self._term else "")
-            self.list.addItem(QListWidgetItem(ph, f"{mark}{elide(p.stem, 34)}"))
+            self.list.addItem(QListWidgetItem(ph, f"{mark}{elide(p.stem, 62 if self.win.docked() else 34)}"))
+            if i == e.idx and self.win.docked():
+                f = self.list.font(); f.setBold(True); self.list.item(i).setFont(f)
         self.list.blockSignals(False)
         sb.setValue(pos)
         self._mark_current()
@@ -2755,6 +2865,696 @@ class QueuePage(QWidget):
 
 
 # ------------------------------------------------------------------ window --
+class MetricsPage(QWidget):
+    """Listening stats, as a page in the same window/stack instead of a separate popup dialog."""
+
+    def __init__(self, eng, win):
+        super().__init__()
+        self.setObjectName("page")
+        self.eng, self.win = eng, win
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(10, 8, 10, 10)
+        lay.setSpacing(6)
+
+        head = QHBoxLayout(); head.setSpacing(6)
+        b_back = ibtn("back", "Back", 24, 13)
+        b_back.clicked.connect(self.win.show_player)
+        title = QLabel("Listening metrics (beta)"); title.setObjectName("muted")
+        head.addWidget(b_back); head.addWidget(title); head.addStretch()
+        lay.addLayout(head)
+
+        self.stats_box = QVBoxLayout(); self.stats_box.setSpacing(4)
+        lay.addLayout(self.stats_box)
+        lay.addSpacing(6)
+        top_label = QLabel("Most played"); top_label.setObjectName("muted")
+        lay.addWidget(top_label)
+        self.top_box = QVBoxLayout(); self.top_box.setSpacing(3)
+        lay.addLayout(self.top_box)
+        lay.addStretch()
+
+    def _clear(self, layout):
+        while layout.count():
+            item = layout.takeAt(0)
+            if item.widget() is not None:
+                item.widget().hide(); item.widget().deleteLater()
+            elif item.layout() is not None:               # each stat row is a nested layout
+                self._clear(item.layout()); item.layout().deleteLater()
+
+    def refresh(self):
+        e = self.eng
+        self._clear(self.stats_box)
+        self._clear(self.top_box)
+
+        secs = int(e.listen_seconds)
+        h, m = secs // 3600, (secs % 3600) // 60
+        total_time = f"{h}h {m}m" if h else f"{m}m" if m else f"{secs}s"
+        total_plays = sum(e.play_counts.values())
+        tracked = len(e.play_counts)
+        for label, value in (("Total listening time", total_time),
+                              ("Total plays", str(total_plays)),
+                              ("Tracks played at least once", str(tracked))):
+            row = QHBoxLayout()
+            l1 = QLabel(label); l1.setObjectName("muted")
+            l2 = QLabel(value); l2.setStyleSheet("font-weight: 700;")
+            row.addWidget(l1); row.addStretch(); row.addWidget(l2)
+            self.stats_box.addLayout(row)
+
+        ranked = sorted(e.play_counts.items(), key=lambda kv: kv[1], reverse=True)[:8]
+        if not ranked:
+            none = QLabel("Nothing played yet"); none.setObjectName("muted")
+            self.top_box.addWidget(none)
+        for path_str, count in ranked:
+            row = QHBoxLayout()
+            name = QLabel(elide(Path(path_str).stem, 36))
+            n = QLabel(f"\u00d7{count}"); n.setObjectName("muted")
+            row.addWidget(name); row.addStretch(); row.addWidget(n)
+            self.top_box.addLayout(row)
+
+
+_durations = {}
+
+
+def track_length(path):
+    """'3:45' for a local file, or '' when it can't be read."""
+    if path not in _durations:
+        try:
+            import mutagen
+            secs = int(mutagen.File(path).info.length)
+            _durations[path] = f"{secs // 60}:{secs % 60:02d}"
+        except Exception:
+            _durations[path] = ""
+    return _durations[path]
+
+
+class QueueRows(QStyledItemDelegate):
+    """Dock queue rows: the track length on the right, accent on the one playing."""
+    def __init__(self, eng, parent):
+        super().__init__(parent)
+        self.eng = eng
+
+    def paint(self, p, opt, index):
+        super().paint(p, opt, index)
+        i = index.row()
+        if i < len(self.eng.queue):
+            p.save()
+            f = QFont("Segoe UI"); f.setPixelSize(11); p.setFont(f)
+            p.setPen(QColor(ACCENT if i == self.eng.idx else "#a8a8a8"))
+            p.drawText(opt.rect.adjusted(0, 0, -12, 0), Qt.AlignRight | Qt.AlignVCenter,
+                       track_length(self.eng.queue[i]))
+            p.restore()
+
+    def sizeHint(self, opt, index):
+        return QSize(0, 42)
+
+
+class SearchStates(QWidget):
+    """Sits over the dock's result list: empty hint, spinner, failure text; also dims the download button."""
+    def __init__(self, page):
+        super().__init__(page.list.viewport())
+        self.page, self.angle, self.idle = page, 0, None
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.timer = QTimer(self); self.timer.timeout.connect(self.tick); self.timer.start(40)
+        self.show()
+
+    def searching(self):
+        return self.page.cur is not None and self.page.cur.isRunning() and not self.page.list.count()
+
+    def tick(self):
+        pg = self.page
+        if not pg.isVisible():
+            return
+        self.resize(pg.list.viewport().size())
+        self.angle = (self.angle + 12) % 360
+        idle = bool(pg.dl) or not pg.list.count()
+        if idle != self.idle:
+            self.idle = idle
+            pg.b2.setStyleSheet("QPushButton { background: #0a0a0a; border: 1px solid #262626; }" if idle else "")
+            pg.b2.setIcon(icon("download", "#a8a8a8" if idle else DARK))
+        pg.status.setStyleSheet(f"color: {ACCENT};" if pg.dl else "")
+        self.update()
+
+    def paintEvent(self, e):
+        pg = self.page
+        if pg.list.count():
+            return
+        p = QPainter(self); p.setRenderHint(QPainter.Antialiasing)
+        f = QFont("Segoe UI"); f.setPixelSize(12); p.setFont(f); p.setPen(QColor("#a8a8a8"))
+        if self.searching():
+            ring = QRectF(self.width() / 2 - 9, self.height() / 2 - 24, 18, 18)
+            p.setPen(QPen(QColor("#262626"), 2)); p.drawEllipse(ring)
+            p.setPen(QPen(QColor(ACCENT), 2)); p.drawArc(ring, -self.angle * 16, 100 * 16)
+            p.setPen(QColor("#a8a8a8"))
+            p.drawText(self.rect().adjusted(0, 28, 0, 28), Qt.AlignCenter, "Searching…")
+        else:
+            status = pg.status.text()
+            failed = status.startswith(("No results", "Search failed"))
+            p.drawText(self.rect(), Qt.AlignCenter,
+                       status if failed else "Type a song name or paste a YouTube Music link")
+
+
+class ColorWheel(QWidget):
+    """Hue around the circle, saturation from the centre out. Click or drag to pick."""
+    picked = Signal(int, int)
+
+    def __init__(self):
+        super().__init__()
+        self.setFixedSize(150, 150); self.setCursor(Qt.CrossCursor)
+        self.h, self.s, self.v = 0, 0, 255
+
+    def set_hsv(self, h, sat, v):
+        self.h, self.s, self.v = h, sat, v
+        self.update()
+
+    def paintEvent(self, e):
+        p = QPainter(self); p.setRenderHint(QPainter.Antialiasing)
+        c, r = QPointF(75, 75), 70.0
+        hues = QConicalGradient(c, 0)
+        for i in range(7):
+            hues.setColorAt(i / 6, QColor.fromHsv(i * 60 % 360, 255, self.v))
+        p.setPen(Qt.NoPen); p.setBrush(hues); p.drawEllipse(c, r, r)
+        white = QRadialGradient(c, r)
+        white.setColorAt(0, QColor(self.v, self.v, self.v, 255)); white.setColorAt(1, QColor(self.v, self.v, self.v, 0))
+        p.setBrush(white); p.drawEllipse(c, r, r)
+        a, d = math.radians(self.h), r * self.s / 255
+        p.setBrush(Qt.NoBrush); p.setPen(QPen(QColor("#ffffff" if self.v < 170 else "#000000"), 2))
+        p.drawEllipse(QPointF(75 + d * math.cos(a), 75 - d * math.sin(a)), 6, 6)
+
+    def mousePressEvent(self, e):
+        dx, dy = e.position().x() - 75, 75 - e.position().y()
+        self.h = int(math.degrees(math.atan2(dy, dx))) % 360
+        self.s = int(min(1.0, math.hypot(dx, dy) / 70) * 255)
+        self.update(); self.picked.emit(self.h, self.s)
+
+    mouseMoveEvent = mousePressEvent
+
+
+class WheelScroll(QObject):
+    """One notch moves a list by a short smooth step: wheel down goes down the list."""
+    def __init__(self, view):
+        super().__init__(view)
+        self.bar, self.target = view.verticalScrollBar(), 0
+        self.anim = QPropertyAnimation(self.bar, b"value", self)
+        self.anim.setDuration(160); self.anim.setEasingCurve(QEasingCurve.OutCubic)
+        view.viewport().installEventFilter(self)
+
+    def eventFilter(self, obj, e):
+        if e.type() != QEvent.Wheel:
+            return False
+        running = self.anim.state() == QPropertyAnimation.Running
+        start = self.target if running else self.bar.value()
+        self.target = max(self.bar.minimum(), min(self.bar.maximum(), start - int(e.angleDelta().y() * 0.4)))
+        self.anim.stop()
+        self.anim.setStartValue(self.bar.value()); self.anim.setEndValue(self.target); self.anim.start()
+        return True
+
+
+class PageMorph(QWidget):
+    """One continuous move between two pictures of the window: the old page drifts away as the new
+    one glides in from the other side, while the height eases from one to the other."""
+
+    def __init__(self, win, old, new, direction, bottom):
+        super().__init__(win)
+        self.old, self.new, self.dir, self.bottom = old, new, direction, bottom
+        self.h0, self.h1 = old.height() / old.devicePixelRatio(), new.height() / new.devicePixelRatio()
+        self.h, self.t = self.h0, 0.0
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setGeometry(0, 0, win.width(), int(max(self.h0, self.h1)))
+        self.anim = QVariantAnimation(self)
+        self.anim.setStartValue(0.0); self.anim.setEndValue(1.0); self.anim.setDuration(420)
+        self.anim.setEasingCurve(QEasingCurve.OutQuint)          # quick to respond, long soft landing
+        self.anim.valueChanged.connect(self.step)
+        self.anim.finished.connect(win._morph_done)
+
+    def top(self, h):
+        return self.height() - h if self.bottom else 0.0
+
+    def step(self, value):
+        self.t = float(value)
+        self.h = self.h0 + (self.h1 - self.h0) * self.t
+        path = QPainterPath()
+        path.addRoundedRect(QRectF(0, self.top(self.h), self.width(), self.h), 7, 7)
+        self.window().setMask(QRegion(path.toFillPolygon().toPolygon()))
+        self.update()
+
+    def paintEvent(self, e):
+        p = QPainter(self); p.setRenderHint(QPainter.Antialiasing); p.setRenderHint(QPainter.SmoothPixmapTransform)
+        frame = QRectF(0.5, self.top(self.h) + 0.5, self.width() - 1, self.h - 1)
+        p.fillRect(self.rect(), QColor(BG))
+        p.setClipRect(frame.adjusted(1, 1, -1, -1))
+        p.setOpacity(max(0.0, 1.0 - self.t * 1.6))
+        p.drawPixmap(QPointF(-self.dir * 28 * self.t, self.top(self.h0)), self.old)
+        p.setOpacity(min(1.0, self.t * 1.25))
+        p.drawPixmap(QPointF(self.dir * 28 * (1 - self.t), self.top(self.h1)), self.new)
+        p.setClipping(False); p.setOpacity(1.0)
+        p.setPen(QPen(QColor(BORDER), 1)); p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(frame, 7, 7)
+
+
+class DockBar(QWidget):
+    """The "Dock" design: a small black tab hanging from the top centre of the screen that opens
+    into a mini player on hover.
+
+    The widget itself never resizes. Only the painted shape animates inside it (with a mask so the
+    empty area stays click-through), so there is no window-resize jitter. Everything is painted by
+    hand, which keeps the edges anti-aliased and lets the contents cross-fade with the shape."""
+
+    SMALL, BIG = (190.0, 30.0), (600.0, 200.0)
+    EXTRA = {"queue": 226.0, "search": 266.0}   # how far the dock grows below the mini player
+
+    def __init__(self, eng, win):
+        # no WindowDoesNotAcceptFocus: the search box inside the dock has to accept typing
+        super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
+        self.setAttribute(Qt.WA_TranslucentBackground, True)   # only the area outside the shape
+        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
+        self.setMouseTracking(True)
+        self.eng, self.win = eng, win
+        self.setFixedSize(int(self.BIG[0]), int(self.BIG[1] + max(self.EXTRA.values())))
+        self._t, self._hover, self._covers = 0.0, None, {}
+        self._x, self.page, self.pinned, self.last_closed = 0.0, "player", False, 0.0
+        self._ly, self._ly_key, self._fs = 0.0, None, False
+        self._range = [(1.0, 0.0)] * 4
+        self.fs_timer = QTimer(self); self.fs_timer.timeout.connect(self._check_fullscreen)
+        self.fs_timer.start(1000)
+        self.pstack = QStackedWidget(self); self.pstack.setObjectName("dockpanel"); self.pstack.hide()
+        self.grow = QVariantAnimation(self)
+        self.grow.valueChanged.connect(self._step_extra)
+        self.anim = QVariantAnimation(self)
+        self.anim.valueChanged.connect(self._step)
+        self.leave_timer = QTimer(self); self.leave_timer.setSingleShot(True)
+        self.leave_timer.setInterval(280)                      # forgives a brief slip off the edge
+        self.leave_timer.timeout.connect(self._left)
+        self.clock = QTimer(self); self.clock.setInterval(100); self.clock.timeout.connect(self.update)
+        eng.state_changed.connect(self.update)
+        eng.queue_changed.connect(self.update)
+        eng.viz.tick.connect(lambda: self.isVisible() and self.update())
+        self._step(0.0)
+
+    # ----- shape and animation
+    def shape(self):
+        w = self.SMALL[0] + (self.BIG[0] - self.SMALL[0]) * self._t
+        h = self.SMALL[1] + (self.BIG[1] - self.SMALL[1]) * self._t + self._x
+        return QRectF((self.width() - w) / 2, 0, w, h)
+
+    def _path(self, r):
+        """Flat against the screen edge, rounded underneath."""
+        rad = 14 + 8 * self._t
+        path = QPainterPath()
+        path.addRoundedRect(r.adjusted(0, -rad, 0, 0), rad, rad)
+        clip = QPainterPath(); clip.addRect(r)
+        return path.intersected(clip)
+
+    def _step(self, value):
+        self._t = float(value)
+        # a little roomier than the painted shape, so the mask never clips its smooth edge
+        area = self.shape().adjusted(-2, 0, 2, 2)
+        self.setMask(QRegion(self._path(area).toFillPolygon().toPolygon()))
+        if self._x < 2 and self.page == "player":
+            self.pstack.hide()
+        self.update()
+
+    def _step_extra(self, value):
+        self._x = float(value)
+        self._step(self._t)
+
+    def _grow(self, end):
+        start = self._x
+        self.grow.stop()
+        if abs(end - start) < 0.5:
+            self._step_extra(end)
+            return
+        self.grow.setStartValue(start); self.grow.setEndValue(float(end))
+        self.grow.setDuration(int(220 + 200 * min(1.0, abs(end - start) / 260)))
+        self.grow.setEasingCurve(QEasingCurve.OutCubic)
+        self.grow.start()
+
+    # ----- what is open
+    def adopt(self, queue, search):
+        """Borrow the real Queue and Search pages, so there is only one of each."""
+        self.queue_page, self.search_page = queue, search
+        for pg in (queue, search):
+            self.pstack.addWidget(pg)
+        search.input.installEventFilter(self)
+        search.list.installEventFilter(self)
+        self.old_rows = queue.list.itemDelegate()
+        queue.list.setItemDelegate(QueueRows(self.eng, queue.list))
+        self.states = SearchStates(search)
+        search.bar.show()
+        queue.refresh()
+        self.restyle()
+
+    def release(self, stack):
+        if self.pstack.count() == 0:
+            return
+        self.close_now()
+        sp = self.search_page
+        self.queue_page.list.setItemDelegate(self.old_rows)
+        self.states.hide(); self.states.timer.stop(); self.states.deleteLater()
+        sp.b2.setStyleSheet(""); sp.status.setStyleSheet("")
+        sp.bar.setVisible(bool(sp.dl))
+        self.search_page.input.removeEventFilter(self)
+        self.search_page.list.removeEventFilter(self)
+        for pg in (self.queue_page, self.search_page):
+            self.pstack.removeWidget(pg)
+            stack.addWidget(pg)
+            for b in pg.findChildren(QPushButton):
+                if getattr(b, "_ico", None):
+                    b.setIcon(icon(b._ico[0], globals()[b._ico[1]]))
+
+    def restyle(self):
+        """The dock is black under every colour theme, so its pages need light text even under White."""
+        self.pstack.setStyleSheet(f"""
+            QStackedWidget#dockpanel, QWidget#page {{ background: #000000; }}
+            QWidget {{ color: #f2f2f2; }}
+            QLabel#muted {{ color: #a8a8a8; }}
+            QLineEdit {{ background: #111111; border: 1px solid #262626; }}
+            QLineEdit:focus {{ border: 1px solid {ACCENT}; }}
+            QListWidget {{ background: #000000; }}
+            QListWidget::item {{ background: #111111; }}
+            QListWidget::item:hover {{ border: 1px solid #333333; }}
+            QListWidget::item:selected {{ background: #111111; border: 1px solid {ACCENT}; color: #f2f2f2; }}
+            QPushButton {{ background: #111111; border: 1px solid #262626; }}
+            QPushButton:hover {{ border: 1px solid {ACCENT}; }}
+            QPushButton#flat {{ background: transparent; border: none; }}
+            QPushButton#flat:hover {{ background: #1c1c1c; }}
+            QPushButton#accent {{ background: {ACCENT}; border: none; color: {DARK}; }}
+            QPushButton#accent:hover {{ background: {ACCENT_HI}; }}
+            QScrollBar::handle:vertical {{ background: #333333; }}
+            QProgressBar {{ background: #111111; color: transparent; }}""")
+        for b in self.pstack.findChildren(QPushButton):
+            ico = getattr(b, "_ico", None)
+            if ico and ico[1] != "DARK":
+                b.setIcon(icon(ico[0], "#f2f2f2"))
+        self.update()
+
+    def open_page(self, page, pin=True):
+        """page: "player", "queue" or "search". Grows or shrinks smoothly from whatever is showing."""
+        self.leave_timer.stop()
+        self.page = page
+        self.pinned = self.pinned or pin
+        if not self.isVisible():
+            self.show()
+        extra = self.EXTRA.get(page, 0.0)
+        if extra:
+            pg = {"queue": self.queue_page, "search": self.search_page}[page]
+            if page == "queue":
+                pg.refresh()
+            self.pstack.setCurrentWidget(pg)
+            self.pstack.setGeometry(10, int(self.BIG[1]) - 4, int(self.BIG[0]) - 20, int(extra) - 4)
+            self.pstack.show()
+        self._animate(1.0)
+        self._grow(extra)
+        if pin:
+            self.raise_(); self.activateWindow()
+            if page == "search":
+                pg.input.setFocus(); pg.input.selectAll()
+            else:
+                self.setFocus()
+                if page == "queue" and self.eng.current:
+                    pg.list.scrollToItem(pg.list.item(self.eng.idx), QAbstractItemView.PositionAtCenter)
+
+    def _check_fullscreen(self):
+        """Windows only: step aside for games, full-screen video and presentations."""
+        if sys.platform != "win32":
+            return
+        state = ctypes.c_int(0)
+        ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(state))
+        full = state.value in (2, 3, 4)
+        if full and self.isVisible() and not self.pinned:
+            self._fs = True; self.hide()
+        elif self._fs and not full:
+            self._fs = False
+            if self.win.docked():
+                self.show()
+
+    def close_panel(self):
+        self.pinned, self.page, self._hover = False, "player", None
+        self.last_closed = time.monotonic()
+        self.leave_timer.stop()
+        self._animate(0.0)
+        self._grow(0.0)
+
+    def close_now(self):
+        self.pinned, self.page = False, "player"
+        self.anim.stop(); self.grow.stop()
+        self._t = self._x = 0.0
+        self.pstack.hide()
+        self._step(0.0)
+
+    def toggle_page(self, page):
+        """For hotkeys: the same key again closes the dock."""
+        if self.pinned and self.page == page:
+            self.close_panel()
+        else:
+            self.open_page(page)
+
+    def _left(self):
+        if not self.pinned and not self.win.busy and not self.underMouse():
+            self.close_panel()
+
+    def changeEvent(self, e):
+        if e.type() == QEvent.ActivationChange and not self.isActiveWindow():
+            QTimer.singleShot(120, self._lost_focus)
+        super().changeEvent(e)
+
+    def _lost_focus(self):
+        if self.pinned and not self.win.busy and not self.isActiveWindow() and not QApplication.activePopupWidget():
+            self.close_panel()
+
+    def keyPressEvent(self, e):
+        if e.key() == Qt.Key_Escape:
+            if self.page != "player":
+                self.open_page("player")
+            else:
+                self.close_panel()
+        else:
+            super().keyPressEvent(e)
+
+    def eventFilter(self, obj, e):
+        """Keyboard flow for search: type, Enter, Down arrow, Enter."""
+        sp = self.search_page
+        if e.type() == QEvent.KeyPress:
+            if obj is sp.input and e.key() == Qt.Key_Down and sp.list.count():
+                sp.list.setFocus(); sp.list.setCurrentRow(max(0, sp.list.currentRow()))
+                return True
+            if obj is sp.list and e.key() in (Qt.Key_Return, Qt.Key_Enter):
+                sp.download_selected()
+                return True
+        return False
+
+    def _animate(self, end):
+        start = self._t                        # continue from wherever we are: never jumps
+        self.anim.stop()
+        if abs(end - start) < 0.001:
+            return
+        self.anim.setStartValue(start); self.anim.setEndValue(end)
+        self.anim.setDuration(int(160 + 260 * abs(end - start)))
+        self.anim.setEasingCurve(QEasingCurve.InOutCubic if end < start else QEasingCurve.OutCubic)
+        self.anim.start()
+
+    def enterEvent(self, e):
+        self.leave_timer.stop(); self._animate(1.0)
+        if self.page != "player":
+            self._grow(self.EXTRA[self.page])
+
+    def leaveEvent(self, e):
+        self._hover = None; self.leave_timer.start()
+
+    def place(self):
+        g = screen_geo()
+        self.move(g.left() + (g.width() - self.width()) // 2, g.top())
+
+    def showEvent(self, e):
+        self.place(); self.clock.start(); super().showEvent(e)
+
+    def hideEvent(self, e):
+        self.clock.stop(); self.leave_timer.stop(); self.close_now()
+        super().hideEvent(e)
+
+    # ----- controls
+    def _hit_areas(self):
+        spots = {"prev": (50, 122), "play": (90, 122), "next": (130, 122),
+                 "shuffle": (30, 168), "repeat": (70, 168), "search": (110, 168), "open": (150, 168)}
+        areas = {n: QRectF(x - 16, y - 16, 32, 32) for n, (x, y) in spots.items()}
+        areas["seek"] = QRectF(14, 78, 152, 16)
+        areas["lyrics"] = QRectF(190, 8, self.width() - 204, 184)
+        return areas
+
+    def _hit(self, pos):
+        if self._t < 0.85:
+            return None
+        return next((n for n, r in self._hit_areas().items() if r.contains(pos)), None)
+
+    def mouseMoveEvent(self, e):
+        hit = self._hit(e.position())
+        if hit != self._hover:
+            self._hover = hit
+            self.setCursor(Qt.PointingHandCursor if hit else Qt.ArrowCursor)
+            self.update()
+
+    def mousePressEvent(self, e):
+        if e.button() != Qt.LeftButton:
+            return
+        hit, eng, player = self._hit(e.position()), self.eng, self.win.player
+        if hit == "play":
+            eng.toggle()
+        elif hit == "prev":
+            eng.prev()
+        elif hit == "next":
+            eng.next()
+        elif hit == "shuffle":
+            player.b_shuf.toggle()
+        elif hit == "repeat":
+            player.cycle_repeat()
+        elif hit in ("search", "open"):
+            page = "search" if hit == "search" else "queue"
+            self.open_page("player" if self.page == page else page)
+        elif hit == "seek" and eng.player.duration() > 0:
+            r = self._hit_areas()["seek"]
+            frac = min(1.0, max(0.0, (e.position().x() - r.left()) / r.width()))
+            eng.player.setPosition(int(frac * eng.player.duration()))
+        elif hit == "lyrics" and player._lyr_times:       # click a line to jump to it
+            i = round(self._ly + (e.position().y() - 100) / 38)
+            if 0 <= i < len(player._lyr_times):
+                eng.player.setPosition(player._lyr_times[i])
+        elif self._t < 0.5:
+            self._animate(1.0)                 # touch screens have no hover
+        self.update()
+
+    def wheelEvent(self, e):
+        if self._x > 2 and e.position().y() >= self.BIG[1]:
+            return                              # scrolling the list, not changing the volume
+        vol = self.win.player.vol
+        vol.setValue(max(0, min(100, vol.value() + (5 if e.angleDelta().y() > 0 else -5))))
+
+    # ----- painting
+    def _cover(self):
+        key = self.eng.current
+        if key not in self._covers:
+            pm = get_cover(key) if key else placeholder()
+            self._covers = {key: rounded(square(pm, 112), 26)}
+        return self._covers[key]
+
+    def _icon(self, p, name, rect, color, size):
+        box = QRectF(0, 0, size, size); box.moveCenter(rect.center())
+        p.drawPixmap(box.toRect(), icon(name, color).pixmap(64, 64))
+
+    def _text(self, p, rect, text, color, px, bold=False, align=Qt.AlignLeft):
+        f = QFont("Segoe UI"); f.setPixelSize(px); f.setBold(bold); p.setFont(f)
+        p.setPen(QColor(color))
+        p.drawText(rect, align | Qt.AlignVCenter, p.fontMetrics().elidedText(text, Qt.ElideRight, int(rect.width())))
+
+    def _swing(self, i, level):
+        """Stretch a band over its own recent quiet-to-loud range, so loud songs don't just sit at the top."""
+        lo, hi = self._range[i]
+        lo = level if level < lo else lo + (level - lo) * 0.04       # follows dips at once, creeps back up
+        hi = level if level > hi else hi - (hi - level) * 0.04
+        self._range[i] = (lo, hi)
+        return max(0.0, min(1.0, (level - lo) / max(0.12, hi - lo)))
+
+    def _lyrics(self, p, opacity, pos):
+        """Story-style sheet: the sung line is large and bright in the middle, the rest glide past dimmed."""
+        pl = self.win.player
+        area = self._hit_areas()["lyrics"]
+        if not pl._lyr_times:
+            msg = "Searching lyrics…" if (pl._lyr_wait or pl._lyr_jobs) else "No synced lyrics for this song"
+            self._text(p, area, msg, "#a8a8a8", 14, align=Qt.AlignHCenter)
+            return
+        i = max(0, bisect.bisect_right(pl._lyr_times, pos + 150) - 1)
+        if self._ly_key != self.eng.current or abs(i - self._ly) > 6:
+            self._ly_key, self._ly = self.eng.current, float(i)
+        self._ly += (i - self._ly) * 0.18
+        p.save()
+        p.setClipRect(area, Qt.IntersectClip)
+        for n in range(max(0, i - 4), min(len(pl._lyr), i + 5)):
+            y = 100 + (n - self._ly) * 38
+            near = max(0.0, 1.0 - abs(n - self._ly))            # 1 on the current line
+            f = QFont("Segoe UI"); f.setBold(True); f.setPixelSize(int(14 + 4 * near))
+            p.setFont(f)
+            p.setPen(QColor(ACCENT if n == i else "#f2f2f2"))
+            p.setOpacity(opacity * max(0.0, 1.0 - abs(y - 100) / 110) * (0.55 + 0.45 * near))
+            text = p.fontMetrics().elidedText(pl._lyr[n][1] or "♪", Qt.ElideRight, int(area.width()) - 8)
+            p.drawText(QRectF(area.left() + 4, y - 18, area.width() - 8, 36), Qt.AlignLeft | Qt.AlignVCenter, text)
+        p.restore()
+
+    def paintEvent(self, ev):
+        want = 30 if self._t > 0.5 else 100
+        if self.clock.interval() != want:
+            self.clock.setInterval(want)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        r, t, eng = self.shape(), self._t, self.eng
+        path = self._path(r)
+        p.fillPath(path, QColor("#000000"))    # always black; only the accents follow the colour theme
+        p.setClipPath(path)
+        smooth = lambda a, b: (lambda x: x * x * (3 - 2 * x))(min(1.0, max(0.0, (t - a) / (b - a))))
+        title = eng.current_title
+        cover = self._cover()
+
+        # the cover is one element that glides and grows from the tab into its place in the player
+        mix = smooth(0.0, 1.0)
+        small = QRectF(r.left() + 10, 5, 20, 20)
+        # the open player scales with the shape, so nothing is ever cut off part-way
+        mid = self.width() / 2
+        k = min(r.width() / self.BIG[0], r.height() / self.BIG[1])
+        big = QRectF(mid + (14 - mid) * k, 14 * k, 46 * k, 46 * k)
+        cr = QRectF(small.x() + (big.x() - small.x()) * mix, small.y() + (big.y() - small.y()) * mix,
+                    small.width() + (big.width() - small.width()) * mix,
+                    small.height() + (big.height() - small.height()) * mix)
+        p.drawPixmap(cr, cover, QRectF(cover.rect()))
+
+        closed = 1.0 - smooth(0.0, 0.35)
+        if closed > 0:
+            p.setOpacity(closed)
+            self._text(p, QRectF(r.left() + 38, 0, r.width() - 70, 30), title, "#f2f2f2", 11, True)
+            dur = eng.player.duration()
+            if dur > 0:
+                line = (r.width() - 52) * min(1.0, eng.player.position() / dur)
+                p.fillRect(QRectF(r.left() + 38, 25, max(0.0, min(line, r.width() - 70)), 2), QColor(ACCENT))
+            p.setPen(Qt.NoPen); p.setBrush(QColor(ACCENT))
+            levels = eng.viz.levels
+            for i in range(4):
+                lv = self._swing(i, levels[(i * 2 + 1) * len(levels) // 8]) if eng.playing else 0.0
+                h = 3 + lv * 11
+                p.drawRoundedRect(QRectF(r.right() - 26 + i * 4.5, 15 - h / 2, 2.5, h), 1.2, 1.2)
+
+        opened = smooth(0.45, 1.0)
+        if opened > 0:
+            p.setOpacity(opened)
+            p.translate(mid, 0); p.scale(k, k); p.translate(-mid, 0)
+            artist, dash, song = title.partition(" - ")          # "Artist - Song" reads better on two lines
+            self._text(p, QRectF(68, 18, 108, 20), song if dash else title, "#f2f2f2", 13, True)
+            sub = artist if dash else (f"{eng.idx + 1} / {len(eng.queue)}" if eng.current
+                                       else f"{len(eng.queue)} tracks")
+            self._text(p, QRectF(68, 39, 108, 16), sub, "#a8a8a8", 11)
+            pos, dur = eng.player.position(), eng.player.duration()
+            self._text(p, QRectF(14, 64, 80, 14), fmt_time(pos), "#a8a8a8", 10)
+            self._text(p, QRectF(86, 64, 80, 14), fmt_time(dur), "#a8a8a8", 10, align=Qt.AlignRight)
+            bar = QRectF(14, 84, 152, 4)
+            p.setPen(Qt.NoPen); p.setBrush(QColor("#262626")); p.drawRoundedRect(bar, 2, 2)
+            done = bar.width() * (pos / dur if dur > 0 else 0)
+            p.setBrush(QColor(ACCENT))
+            p.drawRoundedRect(QRectF(bar.left(), bar.top(), done, 4), 2, 2)
+            p.drawEllipse(QPointF(bar.left() + done, bar.center().y()), 5, 5)
+            p.fillRect(QRectF(182, 14, 1, 172), QColor("#1c1c1c"))
+            self._lyrics(p, opened, pos)
+            areas = self._hit_areas()
+            for name in ("search", "shuffle", "prev", "play", "next", "repeat", "open"):
+                a = areas[name]
+                p.setPen(Qt.NoPen)
+                if name == "play":
+                    p.setBrush(QColor(ACCENT_HI if self._hover == name else ACCENT)); p.drawEllipse(a)
+                    self._icon(p, "pause" if eng.playing else "play", a, DARK, 14)
+                    continue
+                if self._hover == name:
+                    p.setBrush(QColor("#1c1c1c")); p.drawEllipse(a)
+                on = ((name == "shuffle" and eng.shuffle) or (name == "repeat" and eng.repeat != "off")
+                      or (name == "search" and self.page == "search") or (name == "open" and self.page == "queue"))
+                glyph = {"open": "list", "repeat": "repeat1" if eng.repeat == "one" else "repeat"}.get(name, name)
+                self._icon(p, glyph, a, ACCENT if on else "#f2f2f2", 15)
+        p.end()
+
+
 class Window(QWidget):
     def __init__(self, eng):
         super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
@@ -2803,9 +3603,11 @@ class Window(QWidget):
         self.player = PlayerPage(eng, self)
         self.queue = QueuePage(eng, self)
         self.search = SearchPage(self)
+        self.metrics = MetricsPage(eng, self)
         self.stack.addWidget(self.player)
         self.stack.addWidget(self.queue)
         self.stack.addWidget(self.search)
+        self.stack.addWidget(self.metrics)
         lay.addWidget(self.stack)
 
         self.keyhint = QWidget(objectName="keyhint")
@@ -2818,6 +3620,13 @@ class Window(QWidget):
         self.keyhint.hide()
         lay.addWidget(self.keyhint)
 
+        self.dock = None
+        self._closing, self._morph, self._old = False, None, None
+        self.reveal = QVariantAnimation(self)
+        self.reveal.valueChanged.connect(self._reveal_step)
+        self.reveal.finished.connect(self._reveal_done)
+        for view in (self.queue.list, self.search.list):
+            WheelScroll(view)
         self.apply_design(eng.design)
 
     def _retint_nav_one(self, b):
@@ -2871,6 +3680,10 @@ class Window(QWidget):
         self._style_nav(self.property("term") is True)
         self.queue.refresh()
         self._repolish_all()
+        if self.dock is not None:
+            if self.dock.pstack.count():
+                self.dock.restyle()
+            self.dock.update()
 
     def _design(self):
         return DESIGNS.get(self.eng.design) or DESIGNS[DEFAULT_DESIGN]
@@ -2879,7 +3692,37 @@ class Window(QWidget):
         super().resizeEvent(ev)
         self._apply_corner_mask()
 
+    def _fade(self, closing=False):
+        """A plain crossfade: the window stays put and full size, only its opacity changes."""
+        start = self.windowOpacity() if self.isVisible() else 0.0
+        self.reveal.stop()
+        self._closing = closing
+        self.reveal.setStartValue(float(start)); self.reveal.setEndValue(0.0 if closing else 1.0)
+        self.reveal.setDuration(160 if closing else 220)
+        self.reveal.setEasingCurve(QEasingCurve.InOutSine)
+        self.setWindowOpacity(start)
+        self.reveal.start()
+
+    def _reveal_step(self, value):
+        self.setWindowOpacity(float(value))
+
+    def _reveal_done(self):
+        if self._closing:
+            self._closing = False
+            self.hide()
+        self.setWindowOpacity(1.0)
+        self._apply_corner_mask()
+
+    def dismiss(self):
+        self._morph_done()
+        if not self.isVisible() or self.property("term") is True:
+            return self.hide()
+        self.last_hidden = time.monotonic()
+        self._fade(closing=True)
+
     def _apply_corner_mask(self):
+        if getattr(self, "_morph", None) is not None:
+            return
         """Rounded corners via a hard clip mask, not WA_TranslucentBackground - that attribute made
         the ENTIRE window render see-through on some systems instead of just clipping the corners.
         A mask has no alpha compositing at all, so it can't cause that, but it also can't be
@@ -2888,12 +3731,12 @@ class Window(QWidget):
             self.clearMask()      # Terminal stays sharp - no mask needed
         else:
             path = QPainterPath()
-            path.addRoundedRect(QRectF(self.rect()), 10, 10)
+            path.addRoundedRect(QRectF(self.rect()), 7, 7)
             self.setMask(QRegion(path.toFillPolygon().toPolygon()))
 
     def apply_design(self, name):
         d = DESIGNS.get(name) or DESIGNS[DEFAULT_DESIGN]
-        self.eng.viz.set_active(bool(d["viz"] or d.get("stage") or d.get("vinyl")))
+        self.eng.viz.set_active(bool(d["viz"] or d.get("stage") or d.get("vinyl") or d.get("dock")))
         self.navbar.setVisible(bool(d.get("tabs")))
         self.setProperty("term", bool(d.get("term")))
         self._repolish_all()
@@ -2904,10 +3747,23 @@ class Window(QWidget):
         # apply_design() runs LAST: it's the one that knows Poster/Visualizer need track/sub hidden
         # too, and apply_term()'s own "show sub unless Terminal" would otherwise re-show them after.
         self.player.apply_design(d)
+        if d.get("dock"):
+            if self.stack.currentWidget() in (self.queue, self.search):
+                self.stack.setCurrentWidget(self.player)
+            if self.dock is None:
+                self.dock = DockBar(self.eng, self)
+            if self.dock.pstack.count() == 0:
+                self.dock.adopt(self.queue, self.search)
+            if self.stack.currentWidget() is self.player:
+                self.hide()                      # the dock is the player now
+            self.dock.show()
+        elif self.dock is not None:
+            self.dock.release(self.stack)
+            self.dock.hide()
         self.setFixedSize(*self._size_for(self.stack.currentWidget(), d))
         self._apply_corner_mask()
         if self.isVisible():
-            self.move(corner_pos(self.width(), self.height()))
+            self.move(self.home_pos())
 
     def set_design(self, name):
         if name in DESIGNS:
@@ -2923,10 +3779,69 @@ class Window(QWidget):
             self.busy = False
             if self.isVisible():
                 self.activateWindow()
+            elif self.docked() and self.dock.pinned:
+                self.dock.activateWindow()
+
+    def home_pos(self):
+        return corner_pos(self.width(), self.height())
+
+    def _snapshot(self):
+        """Picture of what is on screen now (even halfway through a move), for the next transition."""
+        self._old = None
+        if not self.isVisible() or self._closing or self.property("term") is True:
+            return
+        h = int(self._morph.h) if self._morph else self.height()
+        top = self.height() - h if "Bottom" in self.eng.window_position else 0
+        page = self.stack.currentWidget()
+        order = {self.player: 0, self.queue: 1, self.search: 2}.get(page, 3)
+        self._old = (self.grab(QRect(0, top, self.width(), h)), order, page)
+        self._end_morph()
+
+    def _end_morph(self):
+        if self._morph is not None:
+            morph, self._morph = self._morph, None
+            morph.anim.stop(); morph.hide(); morph.deleteLater()
+
+    def _morph_done(self):
+        if self._morph is None:
+            return
+        final = int(self._morph.h1)
+        self.setUpdatesEnabled(False)
+        self._end_morph()
+        self.setFixedSize(self.width(), final)
+        self.move(self.home_pos())
+        self._apply_corner_mask()
+        self.setUpdatesEnabled(True)
 
     def _place(self):
         self._nav_gen += 1
-        self.move(corner_pos(self.width(), self.height()))
+        was_open = self.isVisible() and not self._closing
+        self.reveal.stop(); self._closing = False
+        old, self._old = self._old, None
+        page, animate = self.stack.currentWidget(), self.property("term") is not True
+        if was_open or not animate:
+            self.setWindowOpacity(1.0)
+        if was_open and old and page is not old[2] and old[0].width() == self.grab().width():
+            self.layout().activate()
+            new = self.grab()
+            order = {self.player: 0, self.queue: 1, self.search: 2}.get(page, 3)
+            self.setUpdatesEnabled(False)
+            morph = PageMorph(self, old[0], new, 1 if order >= old[1] else -1,
+                              "Bottom" in self.eng.window_position)
+            self.setFixedSize(self.width(), morph.height())     # room for the taller of the two
+            self.move(self.home_pos())
+            self._morph = morph
+            morph.step(0.0); morph.show(); morph.raise_()
+            self.setUpdatesEnabled(True)
+            self.raise_(); self.activateWindow()
+            morph.anim.start()
+            return
+        self.move(self.home_pos())
+        if animate and not was_open:
+            self._apply_corner_mask()
+            self._fade()
+        else:
+            self._apply_corner_mask()
         self.show(); self.raise_(); self.activateWindow()
 
     def _size_for(self, page, d=None):
@@ -2936,13 +3851,40 @@ class Window(QWidget):
         d = d or self._design()
         return d["size"]
 
+    def docked(self):
+        return self.dock is not None and bool(self._design().get("dock"))
+
+    def _to_dock(self, page):
+        self.hide()
+        self.dock.open_page(page)
+
+    def toggle_player(self):
+        """Show / hide the player, wherever it lives in the current design."""
+        if self.docked():
+            if self.isVisible():
+                self.hide()
+            elif self.dock.pinned:
+                self.dock.close_panel()
+            elif time.monotonic() - self.dock.last_closed > 0.3:
+                self._to_dock("player")
+        elif self.isVisible() and not self._closing:
+            self.dismiss()
+        else:
+            self.show_player()
+
     def show_player(self):
+        self._snapshot()
+        if self.docked():
+            return self._to_dock("player")
         self.stack.setCurrentWidget(self.player)
         self.setFixedSize(*self._size_for(self.player))
         self.nav_player.setChecked(True)
         self._place()
 
     def show_queue(self):
+        self._snapshot()
+        if self.docked():
+            return self._to_dock("queue")
         self.stack.setCurrentWidget(self.queue)
         self.setFixedSize(*self._size_for(self.queue))
         self.nav_queue.setChecked(True)
@@ -2950,6 +3892,9 @@ class Window(QWidget):
         self._place()
 
     def show_search(self):
+        self._snapshot()
+        if self.docked():
+            return self._to_dock("search")
         self.stack.setCurrentWidget(self.search)
         self.setFixedSize(*self._size_for(self.search))
         self.nav_search.setChecked(True)
@@ -2957,12 +3902,46 @@ class Window(QWidget):
         self.search.input.setFocus()
         self.search.input.selectAll()
 
+    def show_metrics(self):
+        """Not one of the 3 regular tabs (no nav button lights up for it) - just another page in
+        the same stack/window instead of the separate popup dialog it used to be."""
+        self._snapshot()
+        if self.docked():
+            self.dock.close_panel()
+        self.stack.setCurrentWidget(self.metrics)
+        self.setFixedSize(*self._size_for(self.metrics))
+        self.metrics.refresh()
+        self._place()
+
+    def show_widget(self, w, height=330, scroll=True):
+        """Theme colours and shortcuts: a scrolling page in the small window, not a separate popup."""
+        if self.docked():
+            self.dock.close_panel()
+        self._snapshot()
+        old = getattr(self, "extra", None)
+        if old is not None:
+            self.stack.removeWidget(old); old.deleteLater()
+        if not scroll:
+            self.extra = w
+            w.setObjectName("page"); self.stack.addWidget(w); self.stack.setCurrentWidget(w)
+            self.setFixedSize(self._design()["size"][0], height)
+            return self._place()
+        self.extra = QScrollArea(); self.extra.setWidgetResizable(True); self.extra.setFrameShape(QFrame.NoFrame)
+        self.extra.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.extra.viewport().setStyleSheet("background: transparent;")
+        w.setObjectName("page"); w.setStyleSheet("QWidget#page { background: transparent; }")
+        self.extra.setWidget(w); self.extra.setStyleSheet("background: transparent;")
+        self.stack.addWidget(self.extra); self.stack.setCurrentWidget(self.extra)
+        width, base = self._design()["size"]
+        self.setFixedSize(width, max(base, height))
+        self._place()
+
     def keyPressEvent(self, e):
         if e.key() == Qt.Key_Escape:
             if self.stack.currentWidget() is not self.player:
                 self.show_player()
             else:
-                self.hide()
+                self.dismiss()
         else:
             super().keyPressEvent(e)
 
@@ -2977,11 +3956,13 @@ class Window(QWidget):
         # that is a fresh "show", not the deactivation this timer was meant to catch, so leave it alone.
         if gen != self._nav_gen:
             return
-        if self.isVisible() and not self.busy and not self.isActiveWindow():
-            self.hide()
+        if (self.isVisible() and not self.busy and not self.isActiveWindow()
+                and not QApplication.activePopupWidget() and not self._closing):
+            self.dismiss()
 
     def hideEvent(self, e):
         self.last_hidden = time.monotonic()
+        self._morph_done()
         super().hideEvent(e)
 
 
@@ -3149,7 +4130,7 @@ class TrayApp:
                 autostart_refresh()
             except Exception:
                 pass
-        self.tray.setToolTip("TrayTune")
+        self.tray.setToolTip("TrayTune version 1.1")
         self.menu = QMenu()
         self.tray.activated.connect(self.on_activated)
         if not MENU_AT_CORNER:
@@ -3217,8 +4198,10 @@ class TrayApp:
 
     def on_activated(self, reason):
         if reason == QSystemTrayIcon.Trigger:
-            if self.win.isVisible():
-                self.win.hide()
+            if self.win.docked():
+                self.win.toggle_player()
+            elif self.win.isVisible() and not self.win._closing:
+                self.win.dismiss()
             elif time.monotonic() - self.win.last_hidden > 0.3:
                 self.win.show_player()
         elif reason == QSystemTrayIcon.Context and MENU_AT_CORNER:
@@ -3290,9 +4273,14 @@ class TrayApp:
             a = vs.addAction(n)
             a.setCheckable(True); a.setChecked(n == e.viz_style)
             a.triggered.connect(lambda _=False, n=n: setattr(e, "viz_style", n) or e.save())
+        wpm = m.addMenu(icon("pin", "#f2f2f2"), "Window position")
+        for n in WINDOW_POSITIONS:
+            a = wpm.addAction(n)
+            a.setCheckable(True); a.setChecked(n == e.window_position)
+            a.triggered.connect(lambda _=False, n=n: self.set_window_position(n))
         m.addSeparator()
 
-        pm = m.addMenu(icon("list", "#f2f2f2"), f"Playlist ({len(e.queue)})")
+        pm = m.addMenu(icon("list", "#f2f2f2"), f"Queue ({len(e.queue)})")
         for i, p in enumerate(e.queue[:30]):
             a = pm.addAction(QIcon(get_cover(p)), ("• " if i == e.idx else "") + elide(p.stem, 40))
             a.triggered.connect(lambda _=False, i=i: e.play_index(i))
@@ -3302,7 +4290,7 @@ class TrayApp:
             pm.addSeparator()
         self.act(pm, "plus", "Add files…", pp.add_files)
         self.act(pm, "folder", "Add folder…", self.add_folder)
-        self.act(pm, "trash", "Clear playlist", e.clear)
+        self.act(pm, "trash", "Clear queue", e.clear)
 
         dm = m.addMenu(icon("folder", "#f2f2f2"), "Downloads")
         files = sorted((f for f in LIB_DIR.iterdir() if f.suffix.lower() in AUDIO_EXT),
@@ -3313,9 +4301,10 @@ class TrayApp:
         if not files:
             dm.addAction("(empty)").setEnabled(False)
         dm.addSeparator()
-        self.act(dm, "plus", "Add all to playlist", lambda: e.add(files))
+        self.act(dm, "plus", "Add all to queue", lambda: e.add(files))
         self.act(dm, "folder", "Open downloads folder", self.open_folder)
 
+        self.act(m, "chart", "Listening metrics (beta)", self.show_metrics)
         self.act(m, "search", "Search && Download…", self.win.show_search)
         self.act(m, None, "Shortcuts…", self.edit_shortcuts)
         om = m.addMenu(icon("volume", "#f2f2f2"), "Audio output")
@@ -3366,6 +4355,11 @@ class TrayApp:
             self.eng.theme = name
             self._refresh_theme()
 
+    def set_window_position(self, name):
+        self.eng.set_window_position(name)
+        if self.win.isVisible():
+            self.win.move(self.win.home_pos())
+
     def _set_color(self, key, hexv):
         ov = self.eng.custom.setdefault(self.eng.theme, {})
         ov[key] = hexv
@@ -3376,47 +4370,141 @@ class TrayApp:
             ov["HOVER"] = mix(hexv, TEXT, 0.08)
         self._refresh_theme()
 
+    def _present(self, dlg):
+        """Show a dialog's contents as a page in the small window."""
+        dlg.setWindowFlags(Qt.Widget)
+        dlg.finished.connect(lambda _: self.win.hide() if self.win.docked() else self.win.show_player())
+        self.win.show_widget(dlg, scroll=not getattr(dlg, "own_scroll", False))
+
+    def _pick_color(self, label, key):
+        """Preview, hex and HSB sliders; clicking the preview swaps in a colour wheel."""
+        dlg = QDialog(); dlg.own_scroll = True
+        lay = QVBoxLayout(dlg); lay.setContentsMargins(10, 10, 10, 10); lay.setSpacing(6)
+        title = QLabel(label); title.setObjectName("title")
+        bar = QPushButton("Click for colour wheel"); bar.setFixedHeight(34); bar.setCursor(Qt.PointingHandCursor)
+        lay.addWidget(title); lay.addWidget(bar)
+        hexlabel = QLabel("Hex"); hexlabel.setObjectName("muted")
+        hexbox = QLineEdit(); hexbox.setMaxLength(7)
+        rgb = QLabel(); rgb.setObjectName("muted")
+        inner = QHBoxLayout(hexbox); inner.setContentsMargins(0, 0, 10, 0); inner.addStretch(); inner.addWidget(rgb)
+        wheel = ColorWheel(); wheel.hide()
+        lay.addWidget(hexlabel); lay.addWidget(hexbox); lay.addWidget(wheel, 0, Qt.AlignHCenter)
+        sliders, rows, values = [], [], []
+        for name, top in (("Hue", 359), ("Saturation", 255), ("Brightness", 255)):
+            box = QWidget(); v = QVBoxLayout(box); v.setContentsMargins(0, 0, 0, 0); v.setSpacing(1)
+            head = QHBoxLayout(); n = QLabel(name); n.setObjectName("muted"); val = QLabel()
+            head.addWidget(n); head.addStretch(); head.addWidget(val)
+            sl = ClickSlider(Qt.Horizontal); sl.setRange(0, top)
+            v.addLayout(head); v.addWidget(sl); lay.addWidget(box)
+            sliders.append(sl); rows.append(box); values.append(val)
+
+        def sync(write_hex=True, exact=None):
+            h, sat, b = (sl.value() for sl in sliders)
+            c = exact or QColor.fromHsv(h, sat, b)        # HSB rounding can shift a typed colour by 1
+            if write_hex:
+                hexbox.setText(c.name().upper())
+            values[0].setText(f"{h}°"); values[1].setText(f"{round(sat / 2.55)}%"); values[2].setText(f"{round(b / 2.55)}%")
+            rgb.setText(f"RGB({c.red()}, {c.green()}, {c.blue()})")
+            bar.setStyleSheet(f"QPushButton {{ background: {c.name()}; border: 1px solid {BORDER}; border-radius: 8px;"
+                              f" color: {'#000000' if c.lightness() > 110 else '#ffffff'}; }}")
+            wheel.set_hsv(h, sat, b)
+
+        def load(c, write_hex=True):
+            for sl, v in zip(sliders, (max(0, c.hsvHue()), c.hsvSaturation(), c.value())):
+                sl.blockSignals(True); sl.setValue(v); sl.blockSignals(False)
+            sync(write_hex, c)
+
+        def from_wheel(h, sat):
+            if sliders[2].value() < 40:                 # a black starting colour would hide every choice
+                sliders[2].setValue(255)
+            load(QColor.fromHsv(h, sat, sliders[2].value()))
+
+        def typed(text):
+            if len(text) == 7 and QColor(text).isValid():
+                load(QColor(text), False)
+
+        def flip():
+            show_wheel = wheel.isHidden()
+            for x in (hexlabel, hexbox, rows[0], rows[1]):
+                x.setVisible(not show_wheel)
+            wheel.setVisible(show_wheel)
+            bar.setText("Back to sliders" if show_wheel else "Click for colour wheel")
+
+        load(QColor(globals()[key]))
+        for sl in sliders:
+            sl.valueChanged.connect(lambda _: sync())
+        hexbox.textEdited.connect(typed)
+        wheel.picked.connect(from_wheel)
+        bar.clicked.connect(flip)
+        lay.addStretch()
+        row = QHBoxLayout(); row.addStretch()
+        b_no, b_ok = QPushButton("Cancel"), QPushButton("Apply"); b_ok.setObjectName("accent")
+        b_ok.setStyleSheet(f"QPushButton {{ color: {DARK}; font-weight: 700; }}")
+        for b in (b_no, b_ok):
+            b.setMinimumSize(88, 26); b.setAutoDefault(False); row.addWidget(b)
+        b_no.clicked.connect(dlg.reject); b_ok.clicked.connect(dlg.accept)
+        lay.addLayout(row)
+
+        def done(ok):
+            c = QColor(hexbox.text())
+            if ok and c.isValid():
+                self._set_color(key, c.name())
+            self.edit_colors()
+
+        dlg.setWindowFlags(Qt.Widget)
+        dlg.finished.connect(done)
+        self.win.show_widget(dlg, scroll=False)
+
+    def _card(self, text):
+        """One rounded settings row, as in the Stitch design."""
+        card = QFrame(); card.setObjectName("card"); card.setFixedHeight(36)
+        card.setStyleSheet(f"QFrame#card {{ background: {PANEL}; border-radius: 8px; }}")
+        h = QHBoxLayout(card); h.setContentsMargins(10, 0, 8, 0); h.setSpacing(6)
+        h.addWidget(QLabel(text)); h.addStretch()
+        return card, h
+
     def edit_colors(self):
         e = self.eng
         dlg = QDialog(None, Qt.WindowStaysOnTopHint | Qt.WindowTitleHint | Qt.WindowCloseButtonHint)
         dlg.setWindowTitle(f"Edit colors - {e.theme}")
-        lay = QVBoxLayout(dlg)
-        grid = QGridLayout(); grid.setVerticalSpacing(8)
-        lay.addLayout(grid)
+        dlg.own_scroll = True
+        lay = QVBoxLayout(dlg); lay.setContentsMargins(10, 10, 10, 10); lay.setSpacing(4)
         btns = {}
 
         def paint():
             for k, b in btns.items():
-                b.setStyleSheet(f"QPushButton {{ background: {globals()[k]}; border: 1px solid {BORDER}; }}")
+                c = QColor(globals()[k])
+                b.setText(c.name().upper())
+                b.setStyleSheet(f"QPushButton {{ background: {c.name()}; border: 1px solid {BORDER}; border-radius: 6px;"
+                                f" color: {'#000000' if c.lightness() > 110 else '#a8a8a8'}; }}")
 
-        def pick(k):
-            c = self.win.run_dialog(lambda: QColorDialog.getColor(
-                QColor(globals()[k]), dlg, "Pick a colour", QColorDialog.ShowAlphaChannel))
-            if c.isValid():
-                self._set_color(k, c.name(QColor.HexArgb) if c.alpha() < 255 else c.name())
-                paint()
-
-        for r, (label, k) in enumerate(EDIT_KEYS):
-            grid.addWidget(QLabel(label), r, 0)
+        for label, k in EDIT_KEYS:
+            card, h = self._card(label)
             b = QPushButton(); b.setFixedSize(80, 24); b.setCursor(Qt.PointingHandCursor)
-            b.clicked.connect(lambda _=False, k=k: pick(k))
+            b.clicked.connect(lambda _=False, l=label, k=k: self._pick_color(l, k))
             btns[k] = b
-            grid.addWidget(b, r, 1)
+            h.addWidget(b); lay.addWidget(card)
 
         def reset():
             e.custom.pop(e.theme, None)
             self._refresh_theme()
-            paint()
+            self.edit_colors()
 
         row = QHBoxLayout()
         b_reset, b_close = QPushButton("Reset theme"), QPushButton("Close")
         for b in (b_reset, b_close):
-            b.setMinimumSize(90, 26)
+            b.setMinimumSize(90, 26); b.setAutoDefault(False)
         b_reset.clicked.connect(reset); b_close.clicked.connect(dlg.accept)
         row.addStretch(); row.addWidget(b_reset); row.addWidget(b_close)
-        lay.addSpacing(6); lay.addLayout(row)
+        lay.addStretch(); lay.addLayout(row)
         paint()
-        self.win.run_dialog(dlg.exec)
+        self._present(dlg)
+
+    def show_metrics(self):
+        """Beta: listening stats - now a page in the main window (Window.show_metrics), not a
+        separate popup dialog."""
+        self.win.show_metrics()
+        self.win.show(); self.win.raise_(); self.win.activateWindow()
 
     # ----- shortcuts
     def apply_hotkeys(self):
@@ -3429,18 +4517,25 @@ class TrayApp:
         e = self.eng
         dlg = QDialog(None, Qt.WindowStaysOnTopHint | Qt.WindowTitleHint | Qt.WindowCloseButtonHint)
         dlg.setWindowTitle("Shortcuts (global, Alt + key)")
-        lay = QVBoxLayout(dlg)
-        grid = QGridLayout(); grid.setVerticalSpacing(6)
-        lay.addLayout(grid)
+        dlg.own_scroll = True
+        lay = QVBoxLayout(dlg); lay.setContentsMargins(10, 8, 6, 10); lay.setSpacing(4)
+        area = QScrollArea(); area.setWidgetResizable(True); area.setFrameShape(QFrame.NoFrame)
+        area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        body = QWidget(); body.setObjectName("page")
+        cards = QVBoxLayout(body); cards.setContentsMargins(0, 0, 4, 0); cards.setSpacing(4)
         combos = {}
-        for r, (act, label) in enumerate(ACTIONS):
+        for act, label in ACTIONS:
+            card, h = self._card(label)
             cb = QComboBox(); cb.setFixedWidth(95)
             cb.addItem("None"); cb.addItems(list(VK))
             cb.setCurrentText(e.keys.get(act) or "None")
+            cb.setFocusPolicy(Qt.StrongFocus); cb.wheelEvent = lambda ev: ev.ignore()   # scroll the list, not the key
             combos[act] = cb
-            grid.addWidget(QLabel(label), r, 0)
-            grid.addWidget(QLabel("Alt +"), r, 1)
-            grid.addWidget(cb, r, 2)
+            alt = QLabel("Alt +"); alt.setObjectName("muted")
+            h.addWidget(alt); h.addWidget(cb); cards.addWidget(card)
+        area.setWidget(body); area.viewport().setStyleSheet("background: transparent;")
+        area.setStyleSheet("QScrollArea { background: transparent; }")
+        lay.addWidget(area, 1)
         status = QLabel(""); status.setObjectName("muted")
         lay.addWidget(status)
 
@@ -3463,13 +4558,15 @@ class TrayApp:
                 c.setCurrentText(DEFAULT_KEYS.get(a) or "None")
 
         row = QHBoxLayout()
-        b_def, b_cancel, b_ok = QPushButton("Defaults"), QPushButton("Cancel"), QPushButton("Save")
+        b_def, b_cancel, b_ok = QPushButton("Reset to defaults"), QPushButton("Cancel"), QPushButton("Save")
+        b_ok.setObjectName("accent"); b_ok.setStyleSheet(f"QPushButton {{ color: {DARK}; font-weight: 700; }}")
+        b_def.setMinimumWidth(108)
         for b in (b_def, b_cancel, b_ok):
-            b.setMinimumSize(80, 26)
+            b.setMinimumHeight(26); b.setMinimumWidth(max(b.minimumWidth(), 64)); b.setAutoDefault(False)
         b_def.clicked.connect(defaults); b_cancel.clicked.connect(dlg.reject); b_ok.clicked.connect(save)
         row.addWidget(b_def); row.addStretch(); row.addWidget(b_cancel); row.addWidget(b_ok)
         lay.addLayout(row)
-        self.win.run_dialog(dlg.exec)
+        self._present(dlg)
 
     def _hotkey(self, a):
         e, pp = self.eng, self.win.player
@@ -3494,10 +4591,10 @@ class TrayApp:
         elif a == "repeat":
             pp.cycle_repeat()
         elif a == "show":
-            if self.win.isVisible():
-                self.win.hide()
-            else:
-                self.win.show_player()
+            self.win.toggle_player()
+        elif self.win.docked() and a in ("search", "tab1", "tab2", "tab3"):
+            self.win.hide()
+            self.win.dock.toggle_page({"tab1": "player", "tab2": "queue"}.get(a, "search"))
         elif a == "search":
             self.win.show_search()
         elif a == "tab1":

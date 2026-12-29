@@ -1,8 +1,8 @@
 @echo off
 setlocal EnableExtensions
-title Uninstall Tray Tune
+title Uninstall TrayTune version 1.1
 
-echo This removes Tray Tune from this PC:
+echo This removes TrayTune version 1.1 from this PC:
 echo   - the program in %LOCALAPPDATA%\Programs\traytune
 echo   - its Start Menu entry and its Start with Windows entry
 echo   - the signing certificate that build.bat created for your account

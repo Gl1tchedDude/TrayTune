@@ -1,12 +1,12 @@
 @echo off
 setlocal EnableExtensions
 cd /d "%~dp0"
-title Build and install Tray Tune
+title Build and install TrayTune version 1.1
 
 rem ===== settings you may edit =====================================================
 rem Name shown as the publisher (Task Manager, Startup apps, file Properties):
 set "APP_PUBLISHER=Tray Tune"
-set "APP_VERSION=1.0.0"
+set "APP_VERSION=1.1.0"
 rem --onedir = a folder (starts fast, fewer antivirus false alarms).  --onefile = one exe (slower start).
 set "MODE=--onedir"
 rem =================================================================================
@@ -93,10 +93,11 @@ echo Closing a running copy if there is one...
 taskkill /f /im TrayTune.exe >nul 2>nul
 
 echo.
-echo Building Tray Tune...
+echo Building TrayTune version 1.1...
 pyinstaller --noconfirm --clean %MODE% --windowed --noupx --name TrayTune ^
     --icon "assets\TrayTune.ico" --version-file "assets\version_info.txt" ^
     --collect-submodules yt_dlp traytune.py || goto :fail
+> "dist\version.txt" echo %APP_VERSION%
 
 if exist ffmpeg.exe copy /y ffmpeg.exe "%OUT%\" >nul
 if exist ffprobe.exe copy /y ffprobe.exe "%OUT%\" >nul
@@ -140,7 +141,7 @@ if errorlevel 1 (
 start "" "%INSTALL%\TrayTune.exe"
 
 echo.
-echo Done. Tray Tune is installed in %INSTALL% and running in the system tray.
+echo Done. TrayTune version 1.1 is installed in %INSTALL% and running in the system tray.
 echo To remove everything later, run uninstall.bat.
 echo Keep ffmpeg.exe and ffprobe.exe next to this file if you want MP3 conversion.
 pause
