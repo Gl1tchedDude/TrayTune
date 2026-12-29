@@ -1,102 +1,126 @@
+<div align="center">
+
 # TrayTune
 
-A lightweight music player that lives in your Windows system tray. Search and play
-songs straight from YouTube, keep playlists, and control everything without a taskbar
-window ever getting in the way.
+**A lightweight Windows system-tray music player — search, play, and download music without a taskbar window.**
 
-<!-- ![screenshot](docs/screenshot.png) -->
+[[https://img.shields.io/github/v/release/Gl1tchedDude/TrayTune?color=1ed760]](https://github.com/Gl1tchedDude/TrayTune/releases/latest)
+[[https://img.shields.io/github/downloads/Gl1tchedDude/TrayTune/total?color=1ed760]](https://github.com/Gl1tchedDude/TrayTune/releases)
+[https://img.shields.io/badge/platform-Windows%2010%2F11-0078d4]
+[https://img.shields.io/badge/license-MIT-green]
+
+**[⬇️ Download Latest Installer (`v1.1`)](https://github.com/Gl1tchedDude/TrayTune/releases/latest)**
+
+[docs/screenshots/demo.gif]
+
+</div>
+
+---
+
+## What's New in v1.1.0
+- **Dock design (top center):** A compact tab (cover, title, equalizer bars, progress line) that animates open on hover or hotkey, hides during fullscreen apps unless opened via hotkey, and puts controls on the left 30% with clickable scrolling synced lyrics on the right 70%.
+- **Smooth animations:** Crossfade open/close and smooth page transitions on all designs except Terminal.
+- **In-window panels:** Theme colors, shortcuts, and listening metrics (beta) now open inside the player window at your chosen screen position instead of separate dialogs.
+- **New editors & color wheel:** Redesigned theme color editor, shortcuts screen, and color picker with a color wheel.
+- **Window position setting:** Anchor the corner player to any of the four screen corners.
+- **New green app icon** (Spotify green remains the default color).
+- **30-day auto-cleanup:** Downloads unused for 30 days are automatically deleted, except songs in the current queue.
+- **Redesigned installer & uninstaller:** Custom title bar with Spotify green styling, options for **Start with Windows**, **Desktop shortcut**, and **View license**, plus an optional uninstaller toggle to delete settings and `Music\TrayTune` (off by default).
+- **Removed:** Playlists feature.
+- **Fixes:** Smoother mouse-wheel scrolling in lists, Dock equalizer bars no longer freeze or stay maxed out, analytics no longer crashes when reopened, and duplicate downloads from repeated clicks are prevented.
+
+---
+
+## Layouts
+Choose from 6 designs — **Dock** (new in v1.1), plus **Classic**, **Visualizer**, **Vinyl**, **Poster**, and **Terminal**. All designs except Terminal include crossfade open/close and smooth page transitions.
+
+| Dock (new) | Terminal | Classic | Visualizer | Vinyl | Poster |
+| :---: | :---: | :---: | :---: | :---: | :---: |
+| [docs/screenshots/dock.png] | [docs/screenshots/terminal.png] | [docs/screenshots/classic.png] | [docs/screenshots/visualizer.png] | [docs/screenshots/vinyl.png] | [docs/screenshots/poster.png] |
+
+<details>
+<summary><b>🎨 Color Themes (click to expand)</b></summary>
+
+Default color is **Spotify green**, and you can edit colors with the built-in color picker and color wheel.
+
+| Spotify | Orange | Blue | Green | Purple | Pink | White |
+| :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| [docs/screenshots/theme-spotify.png] | [docs/screenshots/theme-orange.png] | [docs/screenshots/theme-blue.png] | [docs/screenshots/theme-green.png] | [docs/screenshots/theme-purple.png] | [docs/screenshots/theme-pink.png] | [docs/screenshots/theme-white.png] |
+
+</details>
+
+---
 
 ## Features
+- **System-tray player:** Lives quietly in the Windows tray with no taskbar window.
+- **Dock mode:** Compact top-center tab with Queue (with song lengths) and Search expanding inside the dock, clickable synced lyrics to seek, and fullscreen auto-hide.
+- **Four-corner positioning:** Place the popup window in any corner of the screen.
+- **Synced lyrics & visualizer:** Scrolling synced lyrics and real-time audio equalizer/visualizer.
+- **YouTube Music / YouTube search & downloads:** Search, play, and download tracks locally via `yt-dlp`.
+- **Listening metrics (beta):** Built-in listening analytics opened directly inside the player window.
+- **Windows media integration:** Works with Windows media overlay and media keys (SMTC), plus global hotkeys.
+- **Smart storage cleanup:** Unused downloads are automatically deleted after 30 days (songs in the current queue are kept).
 
-- **Lives in the tray** — left-click the icon for the player, right-click for the menu.
-- **Search & play** — search YouTube from inside the app and play instantly, or
-  download a track (or a whole playlist) as MP3 with embedded cover art via ffmpeg.
-- **Playlists, shuffle & repeat** — the usual controls, plus a small built-in
-  visualizer and lyrics support.
-- **Themes** — a Spotify-style dark theme by default, with other built-in themes and
-  support for a custom color scheme.
-- **Global hotkeys** — Alt + key shortcuts for play/pause, next/previous, volume,
-  shuffle, repeat, search, and show/hide, so you never need to bring the window to the
-  front.
-- **Starts with Windows** (optional) — toggle it from the tray menu at any time.
-- **Self-updating yt-dlp** — checks GitHub for newer releases and verifies them
-  (SHA-256) before switching over, so playback keeps working as YouTube changes.
-- **No admin rights needed** — installs to your own account only
-  (`%LOCALAPPDATA%\Programs\TrayPlayer`).
+---
 
-## Install
+## Shortcuts
 
-Grab the latest **`Installer.exe`** from the [Releases](../../releases) page and run
-it. That single file contains the whole app — no Python, no extra downloads. It will:
+### Dock Mode
+| Shortcut | Action |
+| :--- | :--- |
+| `Alt + 1` | Open / close Player |
+| `Alt + 2` | Open / close Queue |
+| `Alt + 3` | Open / close Search |
+| `Esc` | Close Dock |
 
-1. Install TrayTune to `%LOCALAPPDATA%\Programs\TrayPlayer`
-2. Add a Start Menu shortcut (and an "Uninstall Tray Player" entry)
-3. Ask whether to start automatically at sign-in
-4. Launch TrayTune
+<details>
+<summary><b>⌨️ Global Playback Shortcuts (default)</b></summary>
 
-> **Windows SmartScreen:** the exe is signed with a certificate generated and trusted
-> on your own PC the first time you build it (see below), not a paid public
-> certificate, so Windows may still show an "Unknown publisher" / SmartScreen prompt
-> the very first time you run something new from this project. Choose **More info →
-> Run anyway**. This is expected for small independent tools distributed this way.
+| Shortcut | Action |
+| :--- | :--- |
+| `Alt + P` | Play / Pause |
+| `Alt + N` / `Alt + B` | Next / Previous track |
+| `Alt + =` / `Alt + -` | Volume up / down |
+| `Alt + M` | Mute |
+| `Alt + S` / `Alt + R` | Shuffle / Repeat |
+| `Alt + O` | Show / hide player |
+| `Alt + /` | Search & Download |
+
+Shortcuts can be viewed and edited in the in-window Shortcuts screen.
+
+</details>
+
+---
+
+## Installation
+1. Download **`Installer.exe`** from the [Releases page](https://github.com/Gl1tchedDude/TrayTune/releases/latest).
+2. Run **`Installer.exe`** (Windows 10/11, **no admin rights required**).
+   - *Unsigned build note:* Windows SmartScreen may show a warning on first launch. Click **More info → Run anyway** to proceed.
+3. Optional setup choices:
+   - **Start with Windows**
+   - **Desktop shortcut**
+   - **View license**
 
 ### Uninstalling
+Use the built-in uninstaller. By default it keeps your music and settings, with an optional toggle to delete settings and the entire `Music\TrayTune` folder.
 
-Use **Uninstall Tray Player** in the Start Menu. It removes the app, its shortcuts,
-its Start-with-Windows entry, and its local signing certificate. Your music files,
-playlists and settings are left alone.
+---
 
-(Optional ffmpeg: drop `ffmpeg.exe` / `ffprobe.exe` next to the installed app or have it on path if you
-want MP3 conversion and embedded cover art for downloads — otherwise streaming still
-works without them.)
+## Optional: MP3 Conversion (`ffmpeg`)
+`ffmpeg.exe` and `ffprobe.exe` are **optional** and enable MP3 conversion. TrayTune detects them either:
+- Available on your Windows **`PATH`**, or
+- Placed alongside the build/install folder.
 
-## Building from source
+---
 
-Requirements: Windows, [Python 3.10+](https://python.org).
+## Building from Source
+Requirements: Windows 10/11 and Python. Main script: `traytune.py`.
 
-```
-git clone <this repo>
-cd traytune
-build.bat
-```
+1. Run `build.bat` to create the application build.
+2. Run `build_installer.bat` to generate `dist\Installer.exe`.
+3. *(Optional)* Add `ffmpeg.exe` and `ffprobe.exe` to your `PATH` or alongside the build for MP3 conversion.
 
-`build.bat` creates a virtual environment, installs dependencies, generates the app
-icon and version info, builds `TrayPlayer.exe` with PyInstaller into `dist\TrayPlayer`,
-signs it with a locally-generated certificate, and installs/launches it on your own
-machine — the same thing `Installer.exe` does, just run from source.
-
-To produce the distributable `Installer.exe` for a GitHub release, run `build.bat`
-first, then:
-
-```
-build_installer.bat
-```
-
-This packages `installer.py` into a single `dist\Installer.exe` that embeds a full
-copy of whatever is currently in `dist\TrayPlayer`. That one file is everything you
-need to attach to a release.
-
-### Project structure
-
-```
-trayplayer.py        the app itself (PySide6 + yt-dlp)
-make_assets.py        generates the .ico and version-info file used by the build
-build.bat              builds + installs TrayTune from source (dev machine)
-installer.py           the standalone installer app, embeds the built TrayTune
-build_installer.bat    packages installer.py into dist\Installer.exe for releases
-sign_local.ps1          creates/uses a local code-signing certificate
-uninstall.bat           removes a from-source install (for dev machines)
-requirements.txt        Python dependencies
-```
-
-## Notes
-
-- TrayTune streams/downloads via [yt-dlp](https://github.com/yt-dlp/yt-dlp). Use it in
-  line with YouTube's Terms of Service and applicable copyright law in your
-  jurisdiction — this project is a player/client, not a license to redistribute
-  copyrighted media.
-- Everything installs and runs per-user; nothing is written outside your own account.
+---
 
 ## License
-
-MIT — see [LICENSE](LICENSE).
+Released under the [MIT License](LICENSE).
