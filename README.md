@@ -1,17 +1,29 @@
 <div align="center">
 
-# TrayTune
+<h1>TrayTune</h1>
 
-**A lightweight Windows system-tray music player — search, play, and download music without a taskbar window.**
+<p><b>A lightweight Windows system-tray music player — search, play, and download music without a taskbar window.</b></p>
 
-[[https://img.shields.io/github/v/release/Gl1tchedDude/TrayTune?color=1ed760]](https://github.com/Gl1tchedDude/TrayTune/releases/latest)
-[[https://img.shields.io/github/downloads/Gl1tchedDude/TrayTune/total?color=1ed760]](https://github.com/Gl1tchedDude/TrayTune/releases)
-[https://img.shields.io/badge/platform-Windows%2010%2F11-0078d4]
-[https://img.shields.io/badge/license-MIT-green]
+<p>
+  <a href="https://github.com/Gl1tchedDude/TrayTune/releases/latest">
+    <img src="https://img.shields.io/github/v/release/Gl1tchedDude/TrayTune?style=for-the-badge&color=1ed760&labelColor=181818" alt="Latest Release" />
+  </a>
+  <a href="https://github.com/Gl1tchedDude/TrayTune/releases">
+    <img src="https://img.shields.io/github/downloads/Gl1tchedDude/TrayTune/total?style=for-the-badge&color=1ed760&labelColor=181818" alt="Downloads" />
+  </a>
+  <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-0078d4?style=for-the-badge&labelColor=181818" alt="Platform" />
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/license-MIT-1ed760?style=for-the-badge&labelColor=181818" alt="License" />
+  </a>
+</p>
 
-**[⬇️ Download Latest Installer (`v1.1`)](https://github.com/Gl1tchedDude/TrayTune/releases/latest)**
+<p>
+  <a href="https://github.com/Gl1tchedDude/TrayTune/releases/latest">
+    <img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_Download_Latest_Installer_(v1.1)-1ed760?style=for-the-badge&labelColor=1ed760" alt="Download Latest Installer" />
+  </a>
+</p>
 
-[docs/screenshots/demo.gif]
+<img src="docs/screenshots/demo.gif" alt="TrayTune Demo" width="700" />
 
 </div>
 
