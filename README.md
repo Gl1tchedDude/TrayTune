@@ -15,11 +15,6 @@
   <a href="https://github.com/Gl1tchedDude/TrayTune/releases/latest"><img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_Download_Latest_Installer_(v1.1)-1ed760?style=flat&labelColor=1ed760" alt="Download Latest Installer" /></a>
 </p>
 
-<p>
-  <a href="https://github.com/Gl1tchedDude/TrayTune/releases/latest">
-    <img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_Download_Latest_Installer_(v1.1)-1ed760?style=for-the-badge&labelColor=1ed760" alt="Download Latest Installer" />
-  </a>
-</p>
 
 <img src="docs/screenshots/demo.gif" alt="TrayTune Demo" width="700" />
 
