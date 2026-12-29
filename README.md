@@ -15,9 +15,6 @@
   <a href="https://github.com/Gl1tchedDude/TrayTune/releases/latest"><img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_Download_Latest_Installer_(v1.1)-1ed760?style=flat&labelColor=1ed760" alt="Download Latest Installer" /></a>
 </p>
 
-
-<img src="docs/screenshots/demo.gif" alt="TrayTune Demo" width="700" />
-
 </div>
 
 ---
@@ -36,23 +33,10 @@
 
 ---
 
-## Layouts
+## Designs & Themes
 Choose from 6 designs — **Dock** (new in v1.1), plus **Classic**, **Visualizer**, **Vinyl**, **Poster**, and **Terminal**. All designs except Terminal include crossfade open/close and smooth page transitions.
 
-| Dock (new) | Terminal | Classic | Visualizer | Vinyl | Poster |
-| :---: | :---: | :---: | :---: | :---: | :---: |
-| [docs/screenshots/dock.png] | [docs/screenshots/terminal.png] | [docs/screenshots/classic.png] | [docs/screenshots/visualizer.png] | [docs/screenshots/vinyl.png] | [docs/screenshots/poster.png] |
-
-<details>
-<summary><b>🎨 Color Themes (click to expand)</b></summary>
-
-Default color is **Spotify green**, and you can edit colors with the built-in color picker and color wheel.
-
-| Spotify | Orange | Blue | Green | Purple | Pink | White |
-| :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| [docs/screenshots/theme-spotify.png] | [docs/screenshots/theme-orange.png] | [docs/screenshots/theme-blue.png] | [docs/screenshots/theme-green.png] | [docs/screenshots/theme-purple.png] | [docs/screenshots/theme-pink.png] | [docs/screenshots/theme-white.png] |
-
-</details>
+**Default color:** Spotify green, with a built-in theme color editor and color wheel picker (presets: Spotify, Orange, Blue, Green, Purple, Pink, White).
 
 ---
 
@@ -79,7 +63,7 @@ Default color is **Spotify green**, and you can edit colors with the built-in co
 | `Esc` | Close Dock |
 
 <details>
-<summary><b>⌨️ Global Playback Shortcuts (default)</b></summary>
+<summary><b>Global Playback Shortcuts (default)</b></summary>
 
 | Shortcut | Action |
 | :--- | :--- |
