@@ -121,12 +121,6 @@ try:
 except Exception:
     HAS_YTMAPI = False
 
-try:
-    import numpy as np
-    HAS_NP = True
-except Exception:
-    HAS_NP = False
-
 try:  # Windows media overlay (SMTC) - optional, app works without it
     from datetime import timedelta
     from winrt.windows.foundation import Uri
@@ -976,6 +970,7 @@ class DownloadWorker(QThread):
                 "outtmpl": str(LIB_DIR / ("%(artist,creator,uploader)s - %(title)s.%(ext)s"
                                           if "music.youtube.com" in self.url else "%(title)s.%(ext)s")),
                 "noplaylist": True,
+                "updatetime": False,                     # date the file today, not the video's upload day
                 "quiet": True,
                 "writethumbnail": True,
                 "progress_hooks": [self._hook],
@@ -1140,9 +1135,31 @@ class LyricsWorker(QThread):
 
 
 # ------------------------------------------------------------- visualizer ----
+_FFT_N = 512
+_WINDOW = [0.5 - 0.5 * math.cos(2 * math.pi * i / (_FFT_N - 1)) for i in range(_FFT_N)]
+_ORDER = [int(format(i, "09b")[::-1], 2) for i in range(_FFT_N)]
+_TWIDDLE = [complex(math.cos(-2 * math.pi * k / _FFT_N), math.sin(-2 * math.pi * k / _FFT_N)) for k in range(_FFT_N // 2)]
+
+
+def _fft(samples):
+    """512-point radix-2 FFT of real samples; under a millisecond, which is plenty for equalizer bars."""
+    x = [samples[i] * _WINDOW[i] for i in _ORDER]
+    size = 2
+    while size <= _FFT_N:
+        half, step = size // 2, _FFT_N // size
+        for k in range(half):
+            w = _TWIDDLE[k * step]
+            for a in range(k, _FFT_N, size):
+                t = x[a + half] * w
+                x[a + half] = x[a] - t
+                x[a] += t
+        size *= 2
+    return x
+
+
 class Viz(QObject):
     """Spectrum levels for the visualizer. Real FFT when Qt can hand over decoded audio
-    (PySide6 6.8+ and numpy), otherwise a smooth animated fallback."""
+    (PySide6 6.8+), otherwise a smooth animated fallback."""
     tick = Signal()
 
     def __init__(self, eng):
@@ -1156,9 +1173,8 @@ class Viz(QObject):
         self.timer = QTimer(self)
         self.timer.setInterval(33)
         self.timer.timeout.connect(self._step)
-        if HAS_ABO and HAS_NP:
+        if HAS_ABO:
             try:
-                self.tilt = np.linspace(0, 0.18, BANDS)
                 self.out = QAudioBufferOutput(self)
                 eng.player.setAudioBufferOutput(self.out)
                 self.out.audioBufferReceived.connect(self._buf)
@@ -1186,15 +1202,14 @@ class Viz(QObject):
                 pass
         raise ValueError("no buffer access")
 
-    def _band_idx(self, rate, n):
-        k = (rate, n)
-        if k not in self._idx:
-            freqs = np.fft.rfftfreq(n, 1.0 / rate)
-            edges = np.geomspace(40.0, min(16000.0, rate * 0.45), BANDS + 1)
-            lo = np.searchsorted(freqs, edges[:-1])
-            hi = np.maximum(np.searchsorted(freqs, edges[1:]), lo + 1)
-            self._idx[k] = (lo, hi, np.hanning(n).astype(np.float32))
-        return self._idx[k]
+    def _band_idx(self, rate):
+        """First and last FFT bin of each bar, spaced logarithmically from 40 Hz to 16 kHz."""
+        if rate not in self._idx:
+            top = min(16000.0, rate * 0.45)
+            edges = [40.0 * (top / 40.0) ** (i / BANDS) for i in range(BANDS + 1)]
+            bins = [min(_FFT_N // 2, max(1, int(f * _FFT_N / rate))) for f in edges]
+            self._idx[rate] = [(lo, max(hi, lo + 1)) for lo, hi in zip(bins, bins[1:])]
+        return self._idx[rate]
 
     def _buf(self, buf):
         if not (self.active and self.real):
@@ -1203,28 +1218,30 @@ class Viz(QObject):
             fmt = buf.format()
             rate, ch = fmt.sampleRate(), max(1, fmt.channelCount())
             SF = QAudioFormat.SampleFormat
-            spec = {SF.Int16: (np.int16, 32768.0, 0.0), SF.Int32: (np.int32, 2147483648.0, 0.0),
-                    SF.Float: (np.float32, 1.0, 0.0), SF.UInt8: (np.uint8, 128.0, 128.0)}.get(fmt.sampleFormat())
+            spec = {SF.Int16: ("h", 32768.0, 0.0), SF.Int32: ("i", 2147483648.0, 0.0),
+                    SF.Float: ("f", 1.0, 0.0), SF.UInt8: ("B", 128.0, 128.0)}.get(fmt.sampleFormat())
             if not spec or rate <= 0:
                 raise ValueError("unsupported format")
-            dt, scale, off = spec
-            b = self._bytes(buf)
-            isz = np.dtype(dt).itemsize
-            x = (np.frombuffer(b[: len(b) // isz * isz], dtype=dt).astype(np.float32) - off) / scale
-            if ch > 1:
-                x = x[: len(x) // ch * ch].reshape(-1, ch).mean(axis=1)
-            n = 1024 if len(x) >= 1024 else 512 if len(x) >= 512 else 0
-            if not n:
-                return
-            lo, hi, win = self._band_idx(rate, n)
+            code, scale, off = spec
             t0 = buf.startTime()
-            for j, st in enumerate(range(0, len(x) - n + 1, n)):
-                if j >= 12:
-                    break
-                mag = np.abs(np.fft.rfft(x[st:st + n] * win)) / n
-                band = np.array([mag[a:c].max() for a, c in zip(lo, hi)])
-                lv = np.clip((20 * np.log10(band + 1e-7) + 82) / 62 + self.tilt, 0, 1)
-                self.frames.append((t0 + int(st * 1e6 / rate) if t0 >= 0 else -1, lv.tolist()))
+            if t0 >= 0 and 0 <= t0 - getattr(self, "_t0", -10**9) < 33000:
+                return                                  # about 30 updates a second is enough
+            self._t0 = t0
+            b = self._bytes(buf)
+            size = 4 if code in "if" else 2 if code == "h" else 1
+            data = memoryview(b[: len(b) // size * size]).cast(code)
+            total = len(data) // ch
+            skip = 2 if total >= 2 * _FFT_N else 1
+            if total < _FFT_N:
+                return
+            x = [(data[n * skip * ch] + data[n * skip * ch + ch - 1]) * 0.5 for n in range(_FFT_N)]
+            mag = _fft([(v - off) / scale for v in x])
+            levels = []
+            for i, (lo, hi) in enumerate(self._band_idx(rate // skip)):
+                peak = max(abs(c) for c in mag[lo:hi]) / _FFT_N
+                level = (20 * math.log10(peak + 1e-7) + 82) / 62 + 0.18 * i / (BANDS - 1)
+                levels.append(max(0.0, min(1.0, level)))
+            self.frames.append((t0 if t0 >= 0 else -1, levels))
             self._bad = 0
         except Exception as ex:
             self._bad += 1
@@ -1797,10 +1814,12 @@ class Engine(QObject):
         self._load()
         self.router.start()                     # freeze guard + apply a pinned output device
         QTimer.singleShot(300, self._restore_playback)   # resume last track/position on launch
-        QTimer.singleShot(5000, self.cleanup_stale_cache)  # once shortly after launch, not at the
-                                                            # exact instant everything else is loading
+        QTimer.singleShot(5000, self.cleanup_stale_cache)   # shortly after launch, then every hour
+        self.cleanup_timer = QTimer(self); self.cleanup_timer.timeout.connect(self.cleanup_stale_cache)
+        self.cleanup_timer.start(3600 * 1000)
 
     def _load(self):
+        self.playlists, self.saved, self.source, self.unused_since = {}, None, None, {}
         try:
             d = json.loads(STATE_FILE.read_text(encoding="utf-8"))
             self.theme = d.get("theme", DEFAULT_THEME)
@@ -1809,14 +1828,20 @@ class Engine(QObject):
             self.custom = d.get("custom", {})
             self.keys = {**DEFAULT_KEYS, **{k: v for k, v in d.get("keys", {}).items() if v in VK or v == ""}}
             self.queue = [Path(p) for p in d.get("queue", []) if Path(p).exists()]
+            self.playlists = {n: list(v) for n, v in d.get("playlists", {}).items()}
+            self.unused_since = d.get("unused_since", {})
             self._restore_idx = d.get("idx", -1)
+            name = d.get("source")
+            if name is not None:                       # a playlist was playing when the app closed
+                songs = self.pl_songs(name) if name in self.playlists else []
+                if songs:
+                    self.saved, self.queue, self.source = self.queue, songs, name
+                else:
+                    self._restore_idx = -1
             self._restore_pos = d.get("position", 0)
             self._restore_playing = d.get("was_playing", False)
             self.play_counts = d.get("play_counts", {})
             self.last_played = d.get("last_played", {})
-            for ps in d.get("playlists", {}).values():   # songs from the removed playlists get a
-                for p in ps:                             # fresh 30 days before auto-cleanup
-                    self.last_played[p] = time.time()
             self.listen_seconds = d.get("listen_seconds", 0.0)
             wp = d.get("window_position", DEFAULT_WINDOW_POSITION)
             self.window_position = wp if wp in WINDOW_POSITIONS else DEFAULT_WINDOW_POSITION
@@ -1833,9 +1858,14 @@ class Engine(QObject):
             self.audio.setVolume(0.6)
 
     def save(self):
+        for key in self._listed():                       # back in a list: its week starts over
+            self.unused_since.pop(key, None)
         try:
             STATE_FILE.write_text(json.dumps({
-                "queue": [str(p) for p in self.queue],
+                "queue": [str(p) for p in self.mine],
+                "source": self.source,
+                "unused_since": self.unused_since,
+                "playlists": self.playlists,
                 "volume": self.audio.volume(),
                 "shuffle": self.shuffle, "repeat": self.repeat,
                 "theme": self.theme, "design": self.design, "viz_style": self.viz_style,
@@ -1850,11 +1880,55 @@ class Engine(QObject):
         except Exception:
             pass
 
+    @property
+    def mine(self):
+        """Your queue, whether or not a playlist is playing over it."""
+        return self.queue if self.saved is None else self.saved
+
+    def play_queue(self, i):
+        """Go back to your queue (if a playlist is playing) and play song i of it."""
+        if self.saved is not None:
+            self.queue, self.saved, self.source, self.idx = self.saved, None, None, -1
+            self.queue_changed.emit()
+        self.play_index(i)
+
+    def remove_mine(self, i):
+        if self.saved is None:
+            self.remove(i)
+        elif 0 <= i < len(self.saved):
+            del self.saved[i]
+            self.save()
+            self.queue_changed.emit()
+
+    # playlists: none of these touch the queue or what is playing
+    def pl_add(self, name, paths):
+        songs = self.playlists.setdefault(name, [])
+        new = [str(p) for p in paths if str(p) not in songs]
+        songs += new
+        if name == self.source:
+            self.queue += [Path(p) for p in new]
+        self.save()
+        self.queue_changed.emit()                       # only tells the pages to redraw
+
+    def pl_songs(self, name):
+        return [Path(p) for p in self.playlists.get(name, []) if Path(p).exists()]
+
+    def pl_play(self, name, start=0):
+        """Plays the playlist from its own copy. Your queue is not changed."""
+        songs = self.pl_songs(name)
+        if not songs:
+            return
+        if self.saved is None:
+            self.saved = self.queue
+        self.queue, self.source, self.idx = songs, name, -1
+        self.queue_changed.emit()
+        self.play_index(start)
+
     # queue
     def add(self, paths):
         for p in map(Path, paths):
-            if p.suffix.lower() in AUDIO_EXT and p not in self.queue:
-                self.queue.append(p)
+            if p.suffix.lower() in AUDIO_EXT and p not in self.mine:
+                self.mine.append(p)
         self.save()
         self.queue_changed.emit()
 
@@ -1879,6 +1953,11 @@ class Engine(QObject):
             self.play_index(replay)
 
     def clear(self):
+        if self.saved is not None:                     # a playlist is playing: empty only your queue
+            self.saved.clear()
+            self.save()
+            self.queue_changed.emit()
+            return
         self.player.stop()
         self.player.setSource(QUrl())
         self.queue.clear()
@@ -1892,8 +1971,8 @@ class Engine(QObject):
         for p in paths:
             _cover_cache.pop(p, None)
         self.add(paths)
-        if paths and paths[0] in self.queue:
-            self.play_index(self.queue.index(paths[0]))
+        if paths and paths[0] in self.mine:
+            self.play_queue(self.mine.index(paths[0]))
 
     def play_path(self, path):
         self.play_paths([path])
@@ -1925,33 +2004,41 @@ class Engine(QObject):
         self.window_position = _window_position = pos
         self.save()
 
+    def _listed(self):
+        """Every song that is in your queue, in what is playing, or in any playlist."""
+        songs = [str(p) for p in self.queue + self.mine]
+        songs += [p for playlist in self.playlists.values() for p in playlist]
+        return {os.path.normcase(p) for p in songs}
+
     def cleanup_stale_cache(self):
-        """Downloaded songs that haven't been played in 30+ days get removed automatically, unless
-        they're sitting in the current queue."""
-        cutoff = time.time() - 30 * 86400
-        keep = {str(p) for p in self.queue}
-        removed = []
+        """Deletes downloads that have been in no queue or playlist, and unplayed, for a full week."""
+        now, week = time.time(), 7 * 86400
+        keep = self._listed()
+        played = {os.path.normcase(k): v for k, v in self.last_played.items()}
+        removed, seen = [], {}
         for f in LIB_DIR.iterdir():
             if not f.is_file() or f.suffix.lower() not in AUDIO_EXT:
                 continue
-            key = str(f)
+            key = os.path.normcase(str(f))
             if key in keep:
                 continue
-            last = self.last_played.get(key)
-            stale_since = last if last is not None else f.stat().st_mtime
-            if stale_since < cutoff:
+            since = self.unused_since.get(key, now)      # the week starts when it is first found unlisted
+            if now - max(since, played.get(key, 0)) >= week:
                 try:
                     f.unlink()
-                    removed.append(key)
+                    removed.append(str(f))
+                    continue
                 except OSError:
                     pass
+            seen[key] = since
+        self.unused_since = seen
+        for key in removed:
+            self.play_counts.pop(key, None)
+            self.last_played.pop(key, None)
         if removed:
-            for key in removed:
-                self.play_counts.pop(key, None)
-                self.last_played.pop(key, None)
-            self.notice.emit(f"Removed {len(removed)} unplayed download"
-                              f"{'s' if len(removed) != 1 else ''} older than 30 days")
-            self.save()
+            self.notice.emit(f"Removed {len(removed)} unused download"
+                             f"{'s' if len(removed) != 1 else ''} after a week")
+        self.save()
 
     def _restore_playback(self):
         """Load back whatever track/position/playing-state was active when the app last closed,
@@ -2629,6 +2716,11 @@ class SearchPage(QWidget):
         self.bar = QProgressBar(); self.bar.setRange(0, 100); self.bar.hide()
         lay.addWidget(self.bar)
 
+        self.dest = QLabel(""); self.dest.setObjectName("muted")
+        lay.addWidget(self.dest)
+        win.eng.queue_changed.connect(self._targets)
+        self._targets()
+
         # Where a download/add actually lands - was silently always "Queue, and play it right now"
         # before, with no way to tell or change that. Now it's a visible, always-current choice.
         self.b2 = QPushButton(); self.b2.setObjectName("accent")
@@ -2638,6 +2730,23 @@ class SearchPage(QWidget):
         self.b2.setFixedHeight(30); self.b2.setCursor(Qt.PointingHandCursor)
         self.b2.clicked.connect(self.download_selected)
         lay.addWidget(self.b2)
+        self._grey_key = None
+        self.grey_timer = QTimer(self); self.grey_timer.timeout.connect(self._grey); self.grey_timer.start(150)
+
+    def _grey(self):
+        """The download button is grey until there is something to download (the Dock does its own)."""
+        if not self.isVisible() or self.win.docked():
+            return
+        idle = bool(self.dl) or not self.list.count()
+        want = f"QPushButton {{ background: {PANEL}; border: 1px solid {BORDER}; }}" if idle else ""
+        key = (idle, ACCENT, PANEL, BORDER)
+        if key != self._grey_key or self.b2.styleSheet() != want:
+            self._grey_key = key
+            self.b2.setStyleSheet(want)
+            self.b2.setIcon(icon("download", MUTED if idle else DARK))
+
+    def _targets(self):
+        self.dest.setText(f"Downloads go to: {elide(self.win.eng.source or 'Queue', 28)}")
 
     def apply_term(self, term):
         self._term = bool(term)
@@ -2711,6 +2820,7 @@ class SearchPage(QWidget):
         if any(w.url == url for w in self.dl):
             return  # already downloading this exact song - don't queue a racing duplicate
         w = DownloadWorker(url)
+        w.playlist = self.win.eng.source             # None means your queue
         self.dl[w] = 0
         self._update_dl_ui()
         w.progress.connect(lambda v, w=w: (self.dl.__setitem__(w, v), self._update_dl_ui()))
@@ -2718,6 +2828,24 @@ class SearchPage(QWidget):
         w.failed.connect(lambda msg, w=w: self._dl_fail(w, msg))
         self._hold(w)
         w.start()
+
+    def _deliver(self, name, paths):
+        """Put a finished download in the list that was playing, never twice in the same list."""
+        e = self.win.eng
+        if name not in e.playlists:
+            name = None
+        here = {os.path.normcase(p) for p in (e.playlists[name] if name else map(str, e.mine))}
+        new = [p for p in paths if os.path.normcase(str(p)) not in here]
+        if not new:
+            self.status.setText(f"Already in {elide(name or 'Queue', 28)}")
+        elif name:
+            e.pl_add(name, new)
+            if e.source == name and Path(new[0]) in e.queue:
+                e.play_index(e.queue.index(Path(new[0])))
+        elif e.source is None:
+            self.downloaded.emit(new)                    # add to the queue and play
+        else:
+            e.add(new)                                   # you switched lists meanwhile: don't interrupt
 
     def _update_dl_ui(self):
         if not self.dl:
@@ -2738,7 +2866,7 @@ class SearchPage(QWidget):
         if not self.dl:
             self.status.setText("Done: " + elide(Path(paths[0]).stem, 40))
         self.notify.emit("Download complete", Path(paths[0]).stem + (f" (+{len(paths) - 1})" if len(paths) > 1 else ""))
-        self.downloaded.emit(paths)
+        self._deliver(w.playlist, paths)
 
     def _dl_fail(self, w, msg):
         self.dl.pop(w, None)
@@ -2768,6 +2896,8 @@ class QueuePage(QWidget):
         self.setObjectName("page")
         self.eng, self.win = eng, win
         self._gen, self._term = 0, False
+        self.view, self.paths = None, []          # view: None = pills, "" = queue, else a playlist name
+        self.picking, self.doomed, self._armed = False, None, False
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(10, 8, 10, 10)
@@ -2780,15 +2910,40 @@ class QueuePage(QWidget):
         self.b_add.clicked.connect(self._add_files)
         self.b_clr = ibtn("trash", "Remove selected song", 24, 13); self.b_clr.hide()
         self.b_clr.clicked.connect(self._rm_sel)
-        head.addWidget(self.count); head.addStretch()
-        head.addWidget(self.shuf); head.addWidget(self.b_add); head.addWidget(self.b_clr)
+        self.b_back = ibtn("back", "Back (Esc)", 24, 13, "flat")
+        self.b_back.clicked.connect(lambda: self.go(None))
+        self.b_play = ibtn("play", "Play this playlist", 24, 13)
+        self.b_play.clicked.connect(self._play_all)
+        self.b_del = ibtn("trash", "Delete (asks for a second click)", 24, 13)
+        self.b_del.clicked.connect(self._delete)
+        self.b_new = ibtn("plus", "New playlist", 24, 13)
+        self.b_new.clicked.connect(self._new)
+        head.addWidget(self.b_back); head.addWidget(self.count); head.addStretch(); head.addWidget(self.shuf)
+        head.addWidget(self.b_play); head.addWidget(self.b_del); head.addWidget(self.b_new)
+        head.addWidget(self.b_add); head.addWidget(self.b_clr)
         lay.addLayout(head)
 
         self.list = QListWidget()
         self.list.setIconSize(QSize(32, 32))
         self.list.setVerticalScrollMode(QListWidget.ScrollPerPixel)
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.list.itemClicked.connect(lambda it: eng.play_index(self.list.row(it)))
+        self.list.itemClicked.connect(self._clicked)
+        self.name = QLineEdit(); self.name.setPlaceholderText("Playlist name, then Enter"); self.name.hide()
+        self.name.returnPressed.connect(self._create)
+        self.name.installEventFilter(self)
+        lay.addWidget(self.name)
+        self.home = QListWidget()
+        self.home.setVerticalScrollMode(QListWidget.ScrollPerPixel)
+        self.home.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.home.itemClicked.connect(self._pill)
+        self.home.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.home.customContextMenuRequested.connect(self._pill_menu)
+        lay.addWidget(self.home, 1)
+        self.empty = QLabel(); self.empty.setAlignment(Qt.AlignCenter); self.empty.setWordWrap(True)
+        self.empty.hide()
+        lay.addWidget(self.empty, 1)
+        self.plain_rows = (self.list.itemDelegate(), self.home.itemDelegate())
+        self.row_look, self.pill_look = QueueRows(self, self.list), PillRows(self, self.home)
         self.list.setContextMenuPolicy(Qt.CustomContextMenu)
         self.list.customContextMenuRequested.connect(self._ctx)
         lay.addWidget(self.list, 1)
@@ -2796,19 +2951,135 @@ class QueuePage(QWidget):
         eng.queue_changed.connect(self.refresh)
         eng.state_changed.connect(self._mark_current)
 
+    def go(self, view):
+        """Switch between the pill screen and one full list, with the usual page transition."""
+        win, shown = self.win, self.isVisible() and not self.win.docked()
+        if shown:
+            win._snapshot()
+            if win._old:
+                win._old = (win._old[0], 0 if view is not None else 2, None)
+        self.view = view
+        self.picking, self.doomed, self._armed = False, None, False
+        self.name.hide()
+        self.list.verticalScrollBar().setValue(0)
+        self.refresh()
+        if shown:
+            win._place()
+
+    def _clicked(self, it):
+        row = self.list.row(it)
+        if self.view:
+            self.eng.pl_play(self.view, row)
+        else:
+            self.eng.play_queue(row)
+
+    def _new(self):
+        self.name.clear(); self.name.show()
+        self.refresh()
+        self.window().activateWindow(); self.name.setFocus()
+
+    def _create(self):
+        n = self.name.text().strip()[:40]
+        self.name.hide()
+        if n:
+            self.eng.pl_add(n, [])
+        self.refresh()
+
+    def eventFilter(self, obj, e):
+        if obj is self.name and e.type() == QEvent.KeyPress and e.key() == Qt.Key_Escape:
+            self.name.hide()
+            self.refresh()
+            return True
+        return False
+
+    def _play_all(self):
+        if self.view:
+            self.eng.pl_play(self.view)
+        elif self.eng.mine:
+            self.eng.play_queue(0)
+
+    def _delete(self):
+        if self.view is None:                           # pill screen: the bin starts or cancels "pick one"
+            self.picking, self.doomed = not self.picking, None
+            return self.refresh()
+        if not self._armed:                             # no popup: a second click confirms
+            self._armed = True
+            self.count.setText("Click the bin again to " + ("delete" if self.view else "clear the queue"))
+            QTimer.singleShot(2500, self._disarm)
+            return
+        self._armed = False
+        if self.view:
+            self._drop(self.view)
+        else:
+            self.eng.clear()
+
+    def _disarm(self):
+        self._armed = False
+        self.refresh()
+
+    def _drop(self, name):
+        self.eng.playlists.pop(name, None)             # the song files stay on disk
+        self.eng.save()
+        self.picking, self.doomed = False, None
+        if self.view == name:
+            self.go(None)
+        else:
+            self.refresh()
+
+    def _pill(self, it):
+        key = it.data(Qt.UserRole)
+        if not self.picking:
+            self.go(key)
+        elif key:                                      # the Queue pill can't be deleted
+            if self.doomed == key:
+                self._drop(key)
+            else:
+                self.doomed = key
+                self.refresh()
+
+    def _pill_menu(self, pos):
+        it = self.home.itemAt(pos)
+        if not it or not it.data(Qt.UserRole):
+            return
+        name = it.data(Qt.UserRole)
+        m = QMenu(self)
+        a_play = m.addAction(icon("play"), "Play")
+        a_rm = m.addAction(icon("trash"), "Delete playlist")
+        chosen = self.win.run_dialog(lambda: m.exec(self.home.viewport().mapToGlobal(pos)))
+        if chosen is a_play:
+            self.eng.pl_play(name)
+        elif chosen is a_rm:
+            self._drop(name)
+
     def _ctx(self, pos):
         it = self.list.itemAt(pos)
         if not it:
             return
         i = self.list.row(it)
+        path = self.paths[i]
         m = QMenu(self)
         a_play = m.addAction(icon("play"), "Play")
-        a_rm = m.addAction(icon("trash"), "Remove from queue")
+        sub = m.addMenu(icon("plus"), "Add to")
+        targets = {}
+        if self.view:
+            targets[sub.addAction("Queue")] = None
+        targets.update({sub.addAction(n): n for n in self.eng.playlists if n != self.view})
+        sub.setEnabled(bool(targets))
+        a_rm = m.addAction(icon("trash"), "Remove from playlist" if self.view else "Remove from queue")
         chosen = self.win.run_dialog(lambda: m.exec(self.list.viewport().mapToGlobal(pos)))
         if chosen is a_play:
-            self.eng.play_index(i)
+            self._clicked(it)
+        elif chosen in targets:
+            if targets[chosen] is None:
+                self.eng.add([path])
+            else:
+                self.eng.pl_add(targets[chosen], [path])
         elif chosen is a_rm:
-            self.eng.remove(i)
+            if self.view:
+                self.eng.playlists[self.view].remove(str(path))
+                self.eng.save(); self.refresh()
+            else:
+                self.eng.remove_mine(i)
 
     def _add_files(self):
         files, _ = self.win.run_dialog(lambda: QFileDialog.getOpenFileNames(
@@ -2819,48 +3090,118 @@ class QueuePage(QWidget):
     def _rm_sel(self):
         i = self.list.currentRow()
         if i >= 0:
-            self.eng.remove(i)
+            self.eng.remove_mine(i)
 
     def apply_term(self, term):
         self._term = bool(term)
-        self.shuf.setVisible(not self._term)
-        self.b_add.setVisible(self._term)
-        self.b_clr.setVisible(self._term)
+        self.list.setItemDelegate(self.plain_rows[0] if self._term else self.row_look)
+        self.home.setItemDelegate(self.plain_rows[1] if self._term else self.pill_look)
+        self.b_play._ico = ("play", "TEXT" if self._term else "DARK")
         self.refresh()
+
+    def _playing_here(self):
+        """Is the list on screen the one the music is coming from?"""
+        e = self.eng
+        return (self.view == "" and e.saved is None) or (bool(self.view) and self.view == e.source)
 
     def _mark_current(self):
         self.list.blockSignals(True)
-        self.list.setCurrentRow(self.eng.idx if self.eng.current else -1)
-        if not self.eng.current:
+        on = self._playing_here() and self.eng.current
+        self.list.setCurrentRow(self.eng.idx if on else -1)
+        if not on:
             self.list.clearSelection()
         self.list.blockSignals(False)
 
     def refresh(self):
         e = self.eng
         self._gen += 1
-        self.count.setText(f"Songs    {len(e.queue)} tracks" if self._term
-                            else f"Up next \u00b7 {len(e.queue)} track{'s' if len(e.queue) != 1 else ''}")
+        if self.view and self.view not in e.playlists:
+            self.view = None
+        home, queue = self.view is None, self.view == ""
+        self.paths = e.pl_songs(self.view) if self.view else list(e.mine)
+        n = len(self.paths)
+        tracks = f"{n} track{'s' if n != 1 else ''}"
+        self.count.setText(("Tap a playlist to delete" if self.picking else "Your music") if home else f"Up next \u00b7 {tracks}" if queue
+                           else f"{elide(self.view, 20)} \u00b7 {tracks}")
         self.shuf.setText(f"Shuffle {'on' if e.shuffle else 'off'}")
+        self.shuf.setVisible(False)                  # shuffle lives with the player controls
+        self.b_back.setVisible(not home)
+        self.b_new.setVisible(home)
+        self.b_play.setVisible(not home)
+        self.b_del.setVisible(not home or bool(e.playlists))
+        self.b_add.setVisible(queue and self._term)
+        self.b_clr.setVisible(False)                 # the header bin replaces it
+        self.home.setVisible(home)
+        self.list.setVisible(not home)
+        self.home.clear()
+        pills = [("", f"Queue   \u00b7 {len(e.mine)}")]
+        pills += [(name, (f"Tap again to delete {elide(name, 22)}" if name == self.doomed else
+                   f"\u2605  {elide(name, 26)}   \u00b7 {len(e.pl_songs(name))}" + ("   \u25b6" if name == e.source else ""))) for name in e.playlists]
+        for key, label in pills:
+            it = QListWidgetItem(label)
+            it.setData(Qt.UserRole, key)
+            it.setSizeHint(QSize(0, 38))
+            self.home.addItem(it)
+        if not self._term:
+            self._dress(home, queue, n)
+        else:
+            self.empty.hide()
         sb = self.list.verticalScrollBar()
         pos = sb.value()
         self.list.blockSignals(True)
         self.list.clear()
         ph = QIcon(placeholder())
-        for i, p in enumerate(e.queue):
-            mark = "\u25b6 " if i == e.idx else (f"{i + 1:02d} " if self._term else "")
+        for i, p in enumerate(self.paths):
+            now = self._playing_here() and i == e.idx
+            mark = "\u25b6 " if now else (f"{i + 1:02d} " if self._term else "")
             self.list.addItem(QListWidgetItem(ph, f"{mark}{elide(p.stem, 62 if self.win.docked() else 34)}"))
-            if i == e.idx and self.win.docked():
-                f = self.list.font(); f.setBold(True); self.list.item(i).setFont(f)
         self.list.blockSignals(False)
         sb.setValue(pos)
         self._mark_current()
         self._fill(self._gen, 0)
 
+    def _dress(self, home, queue, n):
+        """Header, buttons and empty states as designed."""
+        e = self.eng
+        panel, line, text, muted = page_colors(self)
+        if home:
+            title = ("Tap a playlist to delete" if self.picking else "Your music")
+            self.count.setText(f"<span style='font-size:14px; font-weight:700; color:{RED if self.picking else text}'>"
+                               f"{title}</span>")
+        elif not self._armed:
+            name = "Queue" if queue else elide(self.view, 18).replace("&", "&amp;").replace("<", "&lt;")
+            self.count.setText(f"<span style='font-size:14px; font-weight:700; color:{text}'>{name}</span>"
+                               f"<span style='color:{muted}'>&nbsp; \u00b7 {n}</span>")
+
+        def button(b, name, colour, fill, edge, on=True):
+            b.setEnabled(on)
+            b.setStyleSheet(f"QPushButton {{ background: {fill}; border: 1px solid {edge}; border-radius: 9px; }}")
+            b.setIcon(icon(name, colour if on else "#555555"))
+
+        button(self.b_play, "play", DARK, ACCENT if n else panel, ACCENT if n else line, bool(n))
+        button(self.b_del, "trash", RED if self.picking else text, panel, RED if self.picking else line,
+               not home or bool(e.playlists))
+        naming = not self.name.isHidden()
+        button(self.b_new, "plus", ACCENT if naming else text, panel, ACCENT if naming else line)
+        if home:
+            self.b_del.setVisible(True)
+        bare = (home and not e.playlists) or (not home and not n)
+        self.home.setMaximumHeight(45 if home and not e.playlists else 16777215)
+        self.list.setVisible(not home and bool(n))
+        self.empty.setVisible(bare)
+        if bare:
+            head, hint = (("No playlists yet", "Tap + to create your first playlist") if home else
+                          ("The queue is empty" if queue else "This playlist is empty",
+                           "Add songs from Search &amp; Download"))
+            self.empty.setStyleSheet(f"border: 1px dashed {line}; border-radius: 10px;")
+            self.empty.setText(f"<div style='font-size:13px; font-weight:700; color:{text}'>{head}</div>"
+                               f"<div style='color:{muted}'>{hint}</div>")
+
     def _fill(self, gen, i):
         if gen != self._gen or i >= self.list.count():
             return
         for j in range(i, min(i + 6, self.list.count())):
-            self.list.item(j).setIcon(QIcon(get_cover(self.eng.queue[j])))
+            self.list.item(j).setIcon(QIcon(get_cover(self.paths[j])))
         QTimer.singleShot(0, lambda: self._fill(gen, i + 6))
 
 
@@ -2946,25 +3287,98 @@ def track_length(path):
     return _durations[path]
 
 
-class QueueRows(QStyledItemDelegate):
-    """Dock queue rows: the track length on the right, accent on the one playing."""
-    def __init__(self, eng, parent):
-        super().__init__(parent)
-        self.eng = eng
+def page_colors(page):
+    """The Dock is black under every colour theme; the corner window follows the theme."""
+    if page.win.docked():
+        return "#111111", "#262626", "#f2f2f2", "#a8a8a8"
+    return PANEL, BORDER, TEXT, MUTED
 
+
+RED = "#ef4444"
+
+
+def _font(px, bold=False):
+    f = QFont("Segoe UI"); f.setPixelSize(px); f.setBold(bold)
+    return f
+
+
+class CardDelegate(QStyledItemDelegate):
+    def __init__(self, page, view):
+        super().__init__(view)
+        self.page, self.eng = page, page.eng
+
+    def card(self, p, rect, radius, border, opt):
+        panel, line, _, _ = page_colors(self.page)
+        if border == line and opt.state & QStyle.State_MouseOver:
+            border = "#4a4a4a"
+        p.setPen(QPen(QColor(border), 1)); p.setBrush(QColor(panel))
+        p.drawRoundedRect(rect, radius, radius)
+
+
+class QueueRows(CardDelegate):
+    """Song rows: cover, title, length; the playing one in accent."""
     def paint(self, p, opt, index):
-        super().paint(p, opt, index)
-        i = index.row()
-        if i < len(self.eng.queue):
-            p.save()
-            f = QFont("Segoe UI"); f.setPixelSize(11); p.setFont(f)
-            p.setPen(QColor(ACCENT if i == self.eng.idx else "#a8a8a8"))
-            p.drawText(opt.rect.adjusted(0, 0, -12, 0), Qt.AlignRight | Qt.AlignVCenter,
-                       track_length(self.eng.queue[i]))
-            p.restore()
+        page, i = self.page, index.row()
+        if i >= len(page.paths):
+            return
+        _, line, text, muted = page_colors(page)
+        on = page._playing_here() and i == self.eng.idx
+        r = QRectF(opt.rect).adjusted(0.5, 0.5, -3.5, -3.5)
+        p.save(); p.setRenderHint(QPainter.Antialiasing)
+        self.card(p, r, 9, ACCENT if on else line, opt)
+        art = index.data(Qt.DecorationRole)
+        if art is not None:
+            art.paint(p, QRect(int(r.left()) + 5, int(r.top()) + 4, 32, 32))
+        p.setFont(_font(11)); p.setPen(QColor(ACCENT if on else muted))
+        p.drawText(r.adjusted(0, 0, -10, 0), Qt.AlignRight | Qt.AlignVCenter, track_length(page.paths[i]))
+        p.setFont(_font(12, on)); p.setPen(QColor(ACCENT if on else text))
+        area = r.adjusted(46, 0, -48, 0)
+        title = p.fontMetrics().elidedText(page.paths[i].stem, Qt.ElideRight, int(area.width()))
+        p.drawText(area, Qt.AlignLeft | Qt.AlignVCenter, title)
+        p.restore()
 
     def sizeHint(self, opt, index):
-        return QSize(0, 42)
+        return QSize(0, 44)
+
+
+class PillRows(CardDelegate):
+    """The pill screen: Queue and one pill per playlist."""
+    def paint(self, p, opt, index):
+        page, key = self.page, index.data(Qt.UserRole)
+        _, line, text, muted = page_colors(page)
+        queue = key == ""
+        playing = not queue and key == self.eng.source
+        doomed = page.picking and key == page.doomed and not queue
+        r = QRectF(opt.rect).adjusted(0.5, 0.5, -3.5, -5.5)
+        p.save(); p.setRenderHint(QPainter.Antialiasing)
+        if page.picking and queue:
+            p.setOpacity(0.4)                        # the queue can't be deleted
+        self.card(p, r, r.height() / 2, RED if doomed else ACCENT if playing else line, opt)
+        right = r.adjusted(0, 0, -16, 0)
+        if doomed:
+            p.setFont(_font(12, True)); p.setPen(QColor(RED))
+            label = p.fontMetrics().elidedText(f"Tap again to delete {key}", Qt.ElideRight, int(r.width()) - 60)
+            p.drawText(r.adjusted(16, 0, 0, 0), Qt.AlignVCenter, label)
+            icon("trash", RED).paint(p, QRect(int(right.right()) - 14, int(r.center().y()) - 7, 14, 14))
+        else:
+            x = r.left() + 16
+            if not queue:
+                p.setFont(_font(12)); p.setPen(QColor(ACCENT if playing else text))
+                p.drawText(QRectF(x, r.top(), 16, r.height()), Qt.AlignVCenter, "\u2605")
+                x += 22
+            count = len(self.eng.mine) if queue else len(self.eng.pl_songs(key))
+            p.setFont(_font(13, True)); p.setPen(QColor(text))
+            name = p.fontMetrics().elidedText("Queue" if queue else key, Qt.ElideRight, int(r.width()) - 130)
+            p.drawText(QRectF(x, r.top(), r.width(), r.height()), Qt.AlignVCenter, name)
+            x += p.fontMetrics().horizontalAdvance(name) + 8
+            p.setFont(_font(11)); p.setPen(QColor(muted))
+            p.drawText(QRectF(x, r.top(), 80, r.height()), Qt.AlignVCenter, f"\u00b7 {count}")
+            p.setFont(_font(11 if playing else 16)); p.setPen(QColor(ACCENT if playing else muted))
+            p.drawText(right, Qt.AlignRight | Qt.AlignVCenter, "\u25b6" if playing else "\u203a")
+        p.restore()
+
+    def sizeHint(self, opt, index):
+        return QSize(0, 43)
 
 
 class SearchStates(QWidget):
@@ -3195,8 +3609,6 @@ class DockBar(QWidget):
             self.pstack.addWidget(pg)
         search.input.installEventFilter(self)
         search.list.installEventFilter(self)
-        self.old_rows = queue.list.itemDelegate()
-        queue.list.setItemDelegate(QueueRows(self.eng, queue.list))
         self.states = SearchStates(search)
         search.bar.show()
         queue.refresh()
@@ -3207,7 +3619,6 @@ class DockBar(QWidget):
             return
         self.close_now()
         sp = self.search_page
-        self.queue_page.list.setItemDelegate(self.old_rows)
         self.states.hide(); self.states.timer.stop(); self.states.deleteLater()
         sp.b2.setStyleSheet(""); sp.status.setStyleSheet("")
         sp.bar.setVisible(bool(sp.dl))
@@ -3257,6 +3668,7 @@ class DockBar(QWidget):
         if extra:
             pg = {"queue": self.queue_page, "search": self.search_page}[page]
             if page == "queue":
+                pg.view, pg.picking = None, False
                 pg.refresh()
             self.pstack.setCurrentWidget(pg)
             self.pstack.setGeometry(10, int(self.BIG[1]) - 4, int(self.BIG[0]) - 20, int(extra) - 4)
@@ -3322,7 +3734,11 @@ class DockBar(QWidget):
 
     def keyPressEvent(self, e):
         if e.key() == Qt.Key_Escape:
-            if self.page != "player":
+            if self.page == "queue" and self.queue_page.picking:
+                self.queue_page._delete()
+            elif self.page == "queue" and self.queue_page.view is not None:
+                self.queue_page.go(None)
+            elif self.page != "player":
                 self.open_page("player")
             else:
                 self.close_panel()
@@ -3625,7 +4041,7 @@ class Window(QWidget):
         self.reveal = QVariantAnimation(self)
         self.reveal.valueChanged.connect(self._reveal_step)
         self.reveal.finished.connect(self._reveal_done)
-        for view in (self.queue.list, self.search.list):
+        for view in (self.queue.list, self.queue.home, self.search.list):
             WheelScroll(view)
         self.apply_design(eng.design)
 
@@ -3885,6 +4301,8 @@ class Window(QWidget):
         self._snapshot()
         if self.docked():
             return self._to_dock("queue")
+        self.queue.view, self.queue.picking = None, False
+        self.queue.refresh()
         self.stack.setCurrentWidget(self.queue)
         self.setFixedSize(*self._size_for(self.queue))
         self.nav_queue.setChecked(True)
@@ -3938,7 +4356,11 @@ class Window(QWidget):
 
     def keyPressEvent(self, e):
         if e.key() == Qt.Key_Escape:
-            if self.stack.currentWidget() is not self.player:
+            if self.stack.currentWidget() is self.queue and self.queue.picking:
+                self.queue._delete()
+            elif self.stack.currentWidget() is self.queue and self.queue.view is not None:
+                self.queue.go(None)
+            elif self.stack.currentWidget() is not self.player:
                 self.show_player()
             else:
                 self.dismiss()
@@ -4280,13 +4702,14 @@ class TrayApp:
             a.triggered.connect(lambda _=False, n=n: self.set_window_position(n))
         m.addSeparator()
 
-        pm = m.addMenu(icon("list", "#f2f2f2"), f"Queue ({len(e.queue)})")
-        for i, p in enumerate(e.queue[:30]):
-            a = pm.addAction(QIcon(get_cover(p)), ("• " if i == e.idx else "") + elide(p.stem, 40))
-            a.triggered.connect(lambda _=False, i=i: e.play_index(i))
-        if len(e.queue) > 30:
-            pm.addAction(f"…and {len(e.queue) - 30} more").setEnabled(False)
-        if e.queue:
+        self.act(m, "list", "Playlists…", self.win.show_queue)     # the pill screen, from any design
+        pm = m.addMenu(icon("list", "#f2f2f2"), f"Queue ({len(e.mine)})")
+        for i, p in enumerate(e.mine[:30]):
+            a = pm.addAction(QIcon(get_cover(p)), ("• " if i == e.idx and e.saved is None else "") + elide(p.stem, 40))
+            a.triggered.connect(lambda _=False, i=i: e.play_queue(i))
+        if len(e.mine) > 30:
+            pm.addAction(f"…and {len(e.mine) - 30} more").setEnabled(False)
+        if e.mine:
             pm.addSeparator()
         self.act(pm, "plus", "Add files…", pp.add_files)
         self.act(pm, "folder", "Add folder…", self.add_folder)
@@ -4301,7 +4724,10 @@ class TrayApp:
         if not files:
             dm.addAction("(empty)").setEnabled(False)
         dm.addSeparator()
-        self.act(dm, "plus", "Add all to queue", lambda: e.add(files))
+        am = dm.addMenu(icon("plus", "#f2f2f2"), "Add all to")
+        self.act(am, "list", "Queue", lambda: e.add(files))
+        for n in e.playlists:
+            am.addAction(n.replace("&", "&&")).triggered.connect(lambda _=False, n=n: e.pl_add(n, files))
         self.act(dm, "folder", "Open downloads folder", self.open_folder)
 
         self.act(m, "chart", "Listening metrics (beta)", self.show_metrics)

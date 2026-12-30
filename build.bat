@@ -9,6 +9,7 @@ set "APP_PUBLISHER=Tray Tune"
 set "APP_VERSION=1.1.0"
 rem --onedir = a folder (starts fast, fewer antivirus false alarms).  --onefile = one exe (slower start).
 set "MODE=--onedir"
+set "INCLUDE_FFMPEG=0"
 rem =================================================================================
 
 set "INSTALL=%LOCALAPPDATA%\Programs\TrayTune"
@@ -20,6 +21,10 @@ rem ---- check that everything this script needs is next to it -----------------
 set "MISSING="
 if not exist "traytune.py" (
     echo Missing file: traytune.py
+    set "MISSING=1"
+)
+if not exist "slim_build.py" (
+    echo Missing file: slim_build.py
     set "MISSING=1"
 )
 if not exist "make_assets.py" (
@@ -43,7 +48,6 @@ echo requirements.txt was not found - creating the standard one.
     echo PySide6^>=6.6,^<7
     echo yt-dlp
     echo mutagen
-    echo numpy
     echo winrt-runtime; sys_platform == "win32"
     echo winrt-Windows.Foundation; sys_platform == "win32"
     echo winrt-Windows.Foundation.Collections; sys_platform == "win32"
@@ -96,11 +100,21 @@ echo.
 echo Building TrayTune version 1.1...
 pyinstaller --noconfirm --clean %MODE% --windowed --noupx --name TrayTune ^
     --icon "assets\TrayTune.ico" --version-file "assets\version_info.txt" ^
-    --collect-submodules yt_dlp traytune.py || goto :fail
+    --collect-submodules yt_dlp ^
+    --exclude-module numpy --exclude-module tkinter --exclude-module unittest --exclude-module pydoc ^
+    --exclude-module sqlite3 --exclude-module PySide6.QtQml --exclude-module PySide6.QtQuick ^
+    traytune.py || goto :fail
+python slim_build.py prune "%OUT%" || goto :fail
+start "" /wait "%EXE%" --selftest
+if errorlevel 1 (
+    echo The trimmed app did not start.
+    goto :fail
+)
 > "dist\version.txt" echo %APP_VERSION%
 
-if exist ffmpeg.exe copy /y ffmpeg.exe "%OUT%\" >nul
-if exist ffprobe.exe copy /y ffprobe.exe "%OUT%\" >nul
+rem ffmpeg adds well over 100 MB and is only needed for MP3 conversion. Set INCLUDE_FFMPEG=1 above to ship it.
+if "%INCLUDE_FFMPEG%"=="1" if exist ffmpeg.exe copy /y ffmpeg.exe "%OUT%\" >nul
+if "%INCLUDE_FFMPEG%"=="1" if exist ffprobe.exe copy /y ffprobe.exe "%OUT%\" >nul
 
 echo.
 echo Signing, so Windows knows who made it. If Windows asks about the certificate, click Yes.
@@ -143,7 +157,6 @@ start "" "%INSTALL%\TrayTune.exe"
 echo.
 echo Done. TrayTune version 1.1 is installed in %INSTALL% and running in the system tray.
 echo To remove everything later, run uninstall.bat.
-echo Keep ffmpeg.exe and ffprobe.exe next to this file if you want MP3 conversion.
 pause
 exit /b 0
 
