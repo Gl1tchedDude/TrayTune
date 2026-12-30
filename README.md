@@ -1,10 +1,21 @@
-# TrayTune
+<div align="center">
 
-**A lightweight Windows system-tray music player — play local songs, search and download from YouTube Music, and view synced lyrics without a taskbar window.**
+<h1>TrayTune</h1>
 
-[Latest Release](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2FGl1tchedDude%2FTrayTune%2Freleases%2Flatest) [Downloads](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2FGl1tchedDude%2FTrayTune%2Freleases)  [License](https://www.google.com/search?q=LICENSE)
+<p><b>A lightweight Windows system-tray music player — play local songs, search and download from YouTube Music, and view synced lyrics without a taskbar window.</b></p>
 
-[Download TrayTune](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2FGl1tchedDude%2FTrayTune%2Freleases%2Flatest)
+<p>
+  <a href="https://github.com/Gl1tchedDude/TrayTune/releases/latest"><img src="https://img.shields.io/github/v/release/Gl1tchedDude/TrayTune?style=flat&color=1ed760&labelColor=181818" alt="Latest Release" /></a>
+  <a href="https://github.com/Gl1tchedDude/TrayTune/releases"><img src="https://img.shields.io/github/downloads/Gl1tchedDude/TrayTune/total?style=flat&color=1ed760&labelColor=181818" alt="Downloads" /></a>
+  <img src="https://img.shields.io/badge/platform-Windows%2010%2F11-0078d4?style=flat&labelColor=181818" alt="Platform" />
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-1ed760?style=flat&labelColor=181818" alt="License" /></a>
+</p>
+
+<p>
+  <a href="https://github.com/Gl1tchedDude/TrayTune/releases/latest"><img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F_Download_TrayTune-1ed760?style=flat&labelColor=1ed760" alt="Download TrayTune" /></a>
+</p>
+
+</div>
 
 ## Features
 - **System-tray player:** Lives quietly in the Windows tray with no taskbar window, and supports four-corner window positioning.
